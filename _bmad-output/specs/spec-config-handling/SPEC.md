@@ -47,7 +47,7 @@ The owner of a Zigbee home wants a different engine. The home has radiator valve
     - named events;
     - ordered transitions, each with a triggering event, `from` values, an optional `when` and a target value. The `when` can read `state_age`, inputs and latches;
     - a `reset_after` timeout.
-  - **success:** The three-level kitchen button scenario in `configuration-model.md` passes: each press is consumed exactly once, no press is ignored, and the latch returns to its initial value after `reset_after`.
+  - **success:** The three-level kitchen button scenario in `configuration-model.md` passes in its latch fixture: each press is consumed exactly once, no press is ignored, and the latch returns to its initial value after `reset_after`.
 - **CAP-5**
   - **intent:** Each output declares a command topic, a default state, an ordered list of named policies (`when` → `state`) and `min_on`/`min_off` protection against short cycling.
   - **success:**

@@ -57,10 +57,10 @@ policies:
 
 ## Scenarios to cover
 
-The kitchen part (lamps, switches, pushbutton, night light) is covered by scenarios only.
+The kitchen part (lamps, switches, night light) is covered by scenarios only. The three-level button of CAP-4 is not part of this installation; its scenario lives in the latch fixture (`configuration-model.md`).
 
 - The boiler cuts off at 23:00 while a valve still requests heat.
 - The boiler turns on at night with nobody home when a room drops below 7 °C.
 - The boiler cuts off after 30 minutes without motion.
 - The night light on lamp 3 turns off 3 minutes after the last kitchen motion.
-- Switch B toggles lamps 3 and 4.
+- Switch B toggles lamps 3 and 4: a first press turns them on, a second one turns them off.

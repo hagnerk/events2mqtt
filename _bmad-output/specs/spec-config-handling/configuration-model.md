@@ -209,21 +209,24 @@ scenarios:
 - **`given`** sets a value either directly, or as `{value, since}` to give the instant it was last set. On a derived state, `{value, since}` seeds its `since` history, for example `any_motion: { value: false, since: "…" }`.
 - **A `then` step** first advances the clock to `at`, firing every deadline on the way. It then applies `set` as MQTT messages and plays `events` in order. It may also carry `events` of its own.
 - **`expect`** checks the state last commanded for each output.
-- **The reference fixture** runs `doc/example.yml` and holds the complete set of reference scenarios.
+- **The reference fixture** (`reference.yaml`) runs `doc/example.yml` and holds the complete set of reference scenarios.
+- **The latch fixture** (`latches.yaml`) holds an inline configuration with the `kitchen_level` latch above and the three-level button acceptance scenario (CAP-4).
 
 ## `explain` output — CAP-8
 
 ```
 $ events2mqtt explain boiler
 boiler = OFF (current: OFF)
-  [1] night-cutoff     cutoff_window       -> TRUE  <- decides
-  [2] empty-home       not home_presence   -> (not evaluated)
-  [3] valve-demand     heat_demand         -> (not evaluated, true)
+  [1] frost-protection  frost_risk          -> FALSE
+  [2] night-cutoff      cutoff_window       -> TRUE   <- decides
+  [3] empty-home        not home_presence   -> FALSE  (ignored)
+  [4] valve-demand      heat_demand         -> TRUE   (ignored)
 ```
 
 - **"current"** is the state last commanded.
-- **Later policies:** every policy is evaluated for the trace. Those after the deciding one show their value as not deciding.
-- **Holds:** a decision held back by `min_on`/`min_off` shows `held until <instant>`.
+- **Values:** every policy is evaluated for the trace and shows `TRUE` or `FALSE`.
+- **Deciding policy:** marked `<- decides`. Policies after it are marked `(ignored)`. When `default` decides, no policy carries the marker.
+- **Holds:** a decision held back by `min_on`/`min_off` adds `held until <instant>` after `<- decides`.
 - **Header:** `explain` and `status` show the effective time zone.
 - **Exit codes:** commands exit 0 on success, 1 on a validation or runtime error, and 2 on a usage error.
 

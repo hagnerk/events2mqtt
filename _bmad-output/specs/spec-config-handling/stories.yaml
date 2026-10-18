@@ -7,27 +7,36 @@
     constraints of SPEC.md and AD-11, AD-13 and AD-18 of the spine.
   invoke_dev_with: >-
     Read SPEC.md and ARCHITECTURE-SPINE.md in
-    _bmad-output/specs/spec-config-handling first. Commit on master.
+    _bmad-output/specs/spec-config-handling first. Commit on master. Update
+    doc/ or README.md for any user-visible behavior this story delivers, in
+    the same commit (AD-16).
 - id: "2"
   title: Build the expression environment in the engine
   description: >-
-    Add engine.CompileExpr with the single env type, the nil patch, any() and
-    all(), and the post-compile AST checks that rules will rely on. Covers
-    AD-6 (engine owns expr options) and AD-7 (never-seen input is nil).
+    Add engine.CompileExpr with the single env type, the nil patch, the full
+    function table (any, all, duration, since, time_between,
+    sun_below_horizon) computing real values, the Elapsed operator overloads
+    and the post-compile AST checks. Deadline reporting comes in story 6
+    (AD-5, AD-6, AD-7).
   spec_checkpoint: true
   invoke_dev_with: >-
     Read SPEC.md and ARCHITECTURE-SPINE.md in
-    _bmad-output/specs/spec-config-handling first. Commit on master.
+    _bmad-output/specs/spec-config-handling first. Commit on master. Update
+    doc/ or README.md for any user-visible behavior this story delivers, in
+    the same commit (AD-16).
 - id: "3"
   title: Load and validate rules, and add the check command
   description: >-
     Implement rules.Load into an immutable engine.Compiled: strict decoding,
-    conf.d merge, unique names, type checks, derived-state cycles, all errors
-    reported at once as file:line: item path: message. Wire events2mqtt check
-    [path] (CAP-1, CAP-13, AD-6).
+    conf.d merge, unique names, type checks, derived-state cycles,
+    sun_below_horizon without coordinates refused, all errors reported at once
+    as file:line: item path: message. Wire events2mqtt check [path] (CAP-1,
+    CAP-13, AD-6).
   invoke_dev_with: >-
     Read SPEC.md and ARCHITECTURE-SPINE.md in
-    _bmad-output/specs/spec-config-handling first. Commit on master.
+    _bmad-output/specs/spec-config-handling first. Commit on master. Update
+    doc/ or README.md for any user-visible behavior this story delivers, in
+    the same commit (AD-16).
 - id: "4"
   title: Implement the core Step and the scenario runner
   description: >-
@@ -38,31 +47,39 @@
   spec_checkpoint: true
   invoke_dev_with: >-
     Read SPEC.md and ARCHITECTURE-SPINE.md in
-    _bmad-output/specs/spec-config-handling first. Commit on master. Enable
-    the scenarios of code/internal/scenario/testdata/reference.yaml that this
-    story makes runnable; leave the others skipped with a reason.
+    _bmad-output/specs/spec-config-handling first. Commit on master. Update
+    doc/ or README.md for any user-visible behavior this story delivers, in
+    the same commit (AD-16). Enable the scenarios of
+    code/internal/scenario/testdata/reference.yaml that this story makes
+    runnable; leave the others skipped with a reason.
 - id: "5"
   title: Add latches
   description: >-
     Implement latch events, ordered transitions, state_age, reset_after expiry
     and the rule that retained messages never fire events (CAP-4; AD-3,
-    AD-17). The kitchen button scenario of configuration-model.md passes.
+    AD-17). Create code/internal/scenario/testdata/latches.yaml, where the
+    three-level kitchen button scenario of configuration-model.md passes.
   invoke_dev_with: >-
     Read SPEC.md and ARCHITECTURE-SPINE.md in
-    _bmad-output/specs/spec-config-handling first. Commit on master. Enable
-    the scenarios of code/internal/scenario/testdata/reference.yaml that this
-    story makes runnable.
+    _bmad-output/specs/spec-config-handling first. Commit on master. Update
+    doc/ or README.md for any user-visible behavior this story delivers, in
+    the same commit (AD-16). Enable the scenarios of
+    code/internal/scenario/testdata/reference.yaml that this story makes
+    runnable.
 - id: "6"
-  title: Add time functions, deadlines and min_on/min_off holds
+  title: Add deadlines, min_on/min_off holds and DST refusals
   description: >-
-    Implement deadline reporting, time_between, since() with Elapsed,
-    sun_below_horizon, the DST load-time refusals and min_on/min_off holds
-    (CAP-5 holds, CAP-7; AD-4, AD-5). The reference fixture passes in full.
+    Implement deadline reporting for every time function, the Elapsed
+    overloads and latch reset_after, then min_on/min_off holds and the DST
+    load-time refusals (CAP-5 holds, CAP-7; AD-4, AD-5). The reference
+    fixture passes in full.
   spec_checkpoint: true
   invoke_dev_with: >-
     Read SPEC.md and ARCHITECTURE-SPINE.md in
-    _bmad-output/specs/spec-config-handling first. Commit on master. Enable
-    every remaining scenario of code/internal/scenario/testdata/reference.yaml.
+    _bmad-output/specs/spec-config-handling first. Commit on master. Update
+    doc/ or README.md for any user-visible behavior this story delivers, in
+    the same commit (AD-16). Enable every remaining scenario of
+    code/internal/scenario/testdata/reference.yaml.
 - id: "7"
   title: Persist state and add the status and explain commands
   description: >-
@@ -71,7 +88,9 @@
     (CAP-8, CAP-11, CAP-14; AD-9, AD-12).
   invoke_dev_with: >-
     Read SPEC.md and ARCHITECTURE-SPINE.md in
-    _bmad-output/specs/spec-config-handling first. Commit on master.
+    _bmad-output/specs/spec-config-handling first. Commit on master. Update
+    doc/ or README.md for any user-visible behavior this story delivers, in
+    the same commit (AD-16).
 - id: "8"
   title: Run the service over MQTT
   description: >-
@@ -81,13 +100,16 @@
   spec_checkpoint: true
   invoke_dev_with: >-
     Read SPEC.md and ARCHITECTURE-SPINE.md in
-    _bmad-output/specs/spec-config-handling first. Commit on master.
+    _bmad-output/specs/spec-config-handling first. Commit on master. Update
+    doc/ or README.md for any user-visible behavior this story delivers, in
+    the same commit (AD-16).
 - id: "9"
   title: Ship the release workflow and the README
   description: >-
     Add the tag-triggered GitHub Actions release with its gates and archives,
     and the README for installation, settings, CLI and dry-run alongside
-    production (AD-15, AD-16).
+    production. Review doc/ as a whole against the shipped behavior (AD-15,
+    AD-16).
   invoke_dev_with: >-
     Read SPEC.md and ARCHITECTURE-SPINE.md in
     _bmad-output/specs/spec-config-handling first. Commit on master.

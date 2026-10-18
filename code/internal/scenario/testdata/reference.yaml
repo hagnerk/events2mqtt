@@ -86,7 +86,7 @@ scenarios:
     expect:
       kitchen_lamp_3: OFF
 
-  - name: switch B turns lamps 3 and 4 on
+  - name: switch B toggles lamps 3 and 4
     at: "2026-11-02T11:00:00"
     events:
       - { topic: zigbee2mqtt/kitchen_switch_b, payload: { action: single } }
@@ -94,3 +94,10 @@ scenarios:
       kitchen_lamp_1: OFF
       kitchen_lamp_3: ON
       kitchen_lamp_4: ON
+    then:
+      - at: "2026-11-02T11:05:00"
+        events:
+          - { topic: zigbee2mqtt/kitchen_switch_b, payload: { action: single } }
+        expect:
+          kitchen_lamp_3: OFF   # daytime, so night-light does not take over
+          kitchen_lamp_4: OFF

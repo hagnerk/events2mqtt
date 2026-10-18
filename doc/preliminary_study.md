@@ -353,10 +353,12 @@ Shows, for an output, the evaluation of each policy and which one decides.
 ```
 $ events2mqtt explain chaudiere
 chaudiere = OFF (current: OFF)
-  [1] coupure-nocturne  plage_coupure        -> TRUE  <- decides
-  [2] appartement-vide  not presence_appart  -> (not evaluated)
-  [3] demande-tetes     demande_chauffage    -> (not evaluated, true)
+  [1] coupure-nocturne  plage_coupure        -> TRUE   <- decides
+  [2] appartement-vide  not presence_appart  -> FALSE  (ignored)
+  [3] demande-tetes     demande_chauffage    -> TRUE   (ignored)
 ```
+
+Every policy is evaluated and shows its value. Policies after the deciding one are marked `(ignored)`, and a decision held back by `min_on`/`min_off` adds `held until <instant>`.
 
 The same content is written to the logs every time an output changes state.
 
