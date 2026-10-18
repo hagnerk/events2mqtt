@@ -10,7 +10,9 @@ import (
 	"strings"
 
 	"github.com/hagnerk/events2mqtt/code/internal/config"
+	"github.com/hagnerk/events2mqtt/code/internal/engine"
 	"github.com/hagnerk/events2mqtt/code/internal/logger"
+	"github.com/hagnerk/events2mqtt/code/internal/rules"
 )
 
 // Version is set at build time with -ldflags "-X main.Version=...".
@@ -38,6 +40,7 @@ type invocation struct {
 	args     []string
 	settings config.Settings
 	stdout   io.Writer
+	stderr   io.Writer
 	log      *slog.Logger
 }
 
@@ -58,7 +61,7 @@ var commands = map[string]command{
 			}
 			return config.Needs{ConfigPath: true}, "", nil
 		},
-		exec: notImplemented,
+		exec: execCheck,
 	},
 	"status": {
 		parse: func(args []string) (config.Needs, string, error) {
@@ -121,6 +124,7 @@ func run(args []string, stdout, stderr io.Writer, lookup config.Lookup, opts ...
 		args:     rest,
 		settings: settings,
 		stdout:   stdout,
+		stderr:   stderr,
 		log:      log,
 	})
 }
@@ -174,4 +178,21 @@ Settings come from EVENTS2MQTT_* environment variables (see README.md).
 
 Exit codes: 0 success, 1 validation or runtime error, 2 usage error.
 `, Version)
+}
+
+// execCheck validates the rule configuration. A valid one prints a summary on
+// stdout; every problem of an invalid one goes to stderr, one per line.
+func execCheck(inv invocation) int {
+	var coordinates *engine.Coordinates
+	if c := inv.settings.Coordinates; c != nil {
+		coordinates = &engine.Coordinates{Latitude: c.Latitude, Longitude: c.Longitude}
+	}
+	compiled, err := rules.Load(inv.settings.ConfigPath, inv.settings.Zone, coordinates)
+	if err != nil {
+		fmt.Fprintln(inv.stderr, err)
+		return exitError
+	}
+	fmt.Fprintf(inv.stdout, "configuration OK: %d inputs, %d derived states, %d latches, %d outputs\n",
+		len(compiled.Inputs()), len(compiled.Derived()), len(compiled.Latches()), len(compiled.Outputs()))
+	return exitOK
 }

@@ -2,7 +2,7 @@
 
 ## Usage
 
-> Only `help` is functional so far. The other commands already validate their arguments and settings, then stop with "not implemented yet".
+> `help` and `check` are functional. The other commands already validate their arguments and settings, then stop with "not implemented yet".
 
 ### Commands
 
@@ -20,6 +20,24 @@ events2mqtt <command> [argument]
 
 `events2mqtt` alone only prints help; it never starts the service.
 
+### `check`
+
+`events2mqtt check [path]` loads the rule configuration, a YAML file or a `conf.d/` directory (see [doc/configuration.md](doc/configuration.md)), and validates it without starting the service. The `path` argument, when given, is used instead of `EVENTS2MQTT_CONFIG`.
+
+- A valid configuration prints a summary on stdout and exits with `0`:
+
+  ```
+  configuration OK: 10 inputs, 7 derived states, 2 latches, 5 outputs
+  ```
+
+- An invalid one exits with `1` and prints every error on stderr, one per line, as `file:line: item path: message`:
+
+  ```
+  conf.d/heating.yaml:42: output "boiler", policy "night-cutoff": unknown name cutof_window (expression 1:1)
+  ```
+
+  A path that cannot be read is reported the same way, without a line number.
+
 Logs and errors are written to stderr, command output to stdout. Log record timestamps are in UTC.
 
 ### Exit codes
@@ -27,7 +45,7 @@ Logs and errors are written to stderr, command output to stdout. Log record time
 | Code | Meaning |
 |---|---|
 | `0` | Success. |
-| `1` | Validation or runtime error, such as an invalid setting. |
+| `1` | Validation or runtime error, such as an invalid setting or an invalid rule configuration. |
 | `2` | Usage error: an unknown command or a wrong number of arguments. |
 
 ### Settings

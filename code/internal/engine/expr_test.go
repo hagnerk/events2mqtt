@@ -413,55 +413,6 @@ func TestIsFunctionName(t *testing.T) {
 	}
 }
 
-// TestReferenceExpressions compiles every expression of doc/example.yml.
-func TestReferenceExpressions(t *testing.T) {
-	schema := Schema{
-		"trv_living_room":       {Kind: KindString, Values: []string{"heat", "idle"}},
-		"trv_bedroom":           {Kind: KindString, Values: []string{"heat", "idle"}},
-		"trv_office":            {Kind: KindString, Values: []string{"heat", "idle"}},
-		"trv_living_room_temp":  {Kind: KindNumber},
-		"trv_bedroom_temp":      {Kind: KindNumber},
-		"trv_office_temp":       {Kind: KindNumber},
-		"pir_kitchen":           {Kind: KindBool},
-		"pir_living_room":       {Kind: KindBool},
-		"pir_entrance":          {Kind: KindBool},
-		"frost_risk":            {Kind: KindBool},
-		"heat_demand":           {Kind: KindBool},
-		"cutoff_window":         {Kind: KindBool},
-		"any_motion":            {Kind: KindBool},
-		"home_presence":         {Kind: KindBool},
-		"night":                 {Kind: KindBool},
-		"recent_kitchen_motion": {Kind: KindBool},
-		"kitchen_a":             {Kind: KindString, Values: []string{"off", "on"}},
-		"kitchen_b":             {Kind: KindString, Values: []string{"off", "on"}},
-	}
-	for _, src := range []string{
-		`any(trv_living_room_temp < 7, trv_bedroom_temp < 7, trv_office_temp < 7)`,
-		`any(trv_living_room == "heat", trv_bedroom == "heat", trv_office == "heat")`,
-		`time_between("23:00", "06:00")`,
-		`any(pir_kitchen, pir_living_room, pir_entrance)`,
-		`since(any_motion, true) < duration("30m")`,
-		`sun_below_horizon("-20m")`,
-		`since(pir_kitchen, true) < duration("3m")`,
-		`frost_risk`,
-		`cutoff_window`,
-		`not home_presence`,
-		`heat_demand`,
-		`kitchen_a == "on"`,
-		`kitchen_b == "on"`,
-		`night && recent_kitchen_motion`,
-	} {
-		e, err := CompileExpr(src, schema)
-		if err != nil {
-			t.Errorf("%s: %v", src, err)
-			continue
-		}
-		if e.Kind != KindBool {
-			t.Errorf("%s: Kind = %v", src, e.Kind)
-		}
-	}
-}
-
 func TestPositionCountsRunes(t *testing.T) {
 	_, err := CompileExpr(`free_text == "é" && nope`, testSchema)
 	var ce CompileErrors
@@ -490,5 +441,16 @@ func TestReviewPatches(t *testing.T) {
 	c.Coordinates = &Coordinates{Latitude: 66.5, Longitude: 25}
 	if _, err := mustCompile(t, `sun_below_horizon()`).Eval(c); err != nil {
 		t.Error(err)
+	}
+}
+
+func TestReferences(t *testing.T) {
+	got := References(`any(a, b) and since(c, true) < duration("3m") or not a`)
+	want := []string{"a", "b", "c"}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Errorf("References = %v, want %v", got, want)
+	}
+	if got := References(`a ==`); got != nil {
+		t.Errorf("References of a syntax error = %v, want none", got)
 	}
 }

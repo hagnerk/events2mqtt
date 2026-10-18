@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
@@ -171,8 +172,6 @@ func TestNotImplemented(t *testing.T) {
 		args []string
 	}{
 		{"run", fullEnv(), []string{"run"}},
-		{"check", fullEnv(), []string{"check"}},
-		{"check path without config", map[string]string{config.EnvTimezone: "Europe/Paris"}, []string{"check", "rules.yaml"}},
 		{"status", fullEnv(), []string{"status"}},
 		{"explain", fullEnv(), []string{"explain", "boiler"}},
 		// MQTT settings are read by run only.
@@ -197,22 +196,103 @@ func TestNotImplemented(t *testing.T) {
 	}
 }
 
+func TestCheckValid(t *testing.T) {
+	path := writeConfig(t, validConfig)
+	r := invoke(t, map[string]string{config.EnvTimezone: "Europe/Paris"}, "check", path)
+	want := "configuration OK: 1 inputs, 1 derived states, 0 latches, 1 outputs\n"
+	if r.code != exitOK || r.stdout != want || r.stderr != "" {
+		t.Errorf("code=%d stdout=%q stderr=%q, want 0, %q and nothing", r.code, r.stdout, r.stderr, want)
+	}
+}
+
+func TestCheckInvalid(t *testing.T) {
+	path := writeConfig(t, invalidConfig)
+	r := invoke(t, map[string]string{config.EnvTimezone: "Europe/Paris", config.EnvConfig: path}, "check")
+	if r.code != exitError || r.stdout != "" {
+		t.Fatalf("code=%d stdout=%q, want 1 and nothing", r.code, r.stdout)
+	}
+	lines := strings.Split(strings.TrimSpace(r.stderr), "\n")
+	want := []string{
+		path + `:6: input "x": unknown key "tpe"`,
+		path + `:8: derived "y": unknown name zz (expression 1:1)`,
+	}
+	if !slices.Equal(lines, want) {
+		t.Errorf("stderr lines:\n%s\nwant:\n%s", strings.Join(lines, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+func TestCheckUnreadablePath(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "missing.yaml")
+	r := invoke(t, map[string]string{config.EnvTimezone: "Europe/Paris"}, "check", path)
+	if r.code != exitError || r.stderr != path+": no such file or directory\n" {
+		t.Errorf("code=%d stderr=%q", r.code, r.stderr)
+	}
+}
+
 func TestCheckPathOverridesConfig(t *testing.T) {
-	for _, configEnv := range []string{"other.yaml", ""} {
+	good := writeConfig(t, validConfig)
+	bad := writeConfig(t, invalidConfig)
+	for _, configEnv := range []string{bad, ""} {
 		t.Run("EVENTS2MQTT_CONFIG="+configEnv, func(t *testing.T) {
-			env := map[string]string{
-				config.EnvTimezone: "Europe/Paris",
-				config.EnvLogLevel: "debug",
-			}
+			env := map[string]string{config.EnvTimezone: "Europe/Paris"}
 			if configEnv != "" {
 				env[config.EnvConfig] = configEnv
 			}
-			r := invoke(t, env, "check", "rules.yaml")
-			if !strings.Contains(r.stderr, "settings.config=rules.yaml") {
-				t.Errorf("stderr = %q, want settings.config=rules.yaml", r.stderr)
+			r := invoke(t, env, "check", good)
+			if r.code != exitOK {
+				t.Errorf("code=%d stderr=%q, want the argument to be used", r.code, r.stderr)
 			}
 		})
 	}
+}
+
+func TestCheckUsesCoordinates(t *testing.T) {
+	path := writeConfig(t, "derived:\n  night: sun_below_horizon()\n")
+	env := map[string]string{config.EnvTimezone: "Europe/Paris"}
+	r := invoke(t, env, "check", path)
+	if r.code != exitError || !strings.Contains(r.stderr, "EVENTS2MQTT_LATITUDE and EVENTS2MQTT_LONGITUDE") {
+		t.Errorf("code=%d stderr=%q", r.code, r.stderr)
+	}
+	env[config.EnvLatitude], env[config.EnvLongitude] = "48.5", "7.7"
+	if r := invoke(t, env, "check", path); r.code != exitOK {
+		t.Errorf("code=%d stderr=%q", r.code, r.stderr)
+	}
+}
+
+const validConfig = `inputs:
+  temp:
+    topic: t/1
+    field: temp
+    type: number
+derived:
+  cold: temp < 7
+outputs:
+  heater:
+    topic: t/2/set
+    default: OFF
+    policies:
+      - name: cold
+        when: cold
+        state: ON
+`
+
+const invalidConfig = `inputs:
+  x:
+    topic: a
+    field: b
+    type: bool
+    tpe: bool
+derived:
+  y: zz
+`
+
+func writeConfig(t *testing.T, content string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "rules.yaml")
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
 }
 
 // The binary must embed the time zone database: tests resolve zones from the
