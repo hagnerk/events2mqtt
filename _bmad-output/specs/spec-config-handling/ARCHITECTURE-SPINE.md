@@ -8,7 +8,7 @@ scope: 'The whole events2mqtt v1 engine: rule loading, evaluation, reconciliatio
 status: final
 created: '2026-10-18'
 updated: '2026-10-18'
-binds: [CAP-1, CAP-2, CAP-3, CAP-4, CAP-5, CAP-6, CAP-7, CAP-8, CAP-10, CAP-11, CAP-12]
+binds: [CAP-1, CAP-2, CAP-3, CAP-4, CAP-5, CAP-6, CAP-7, CAP-8, CAP-10, CAP-11, CAP-12, CAP-13, CAP-14]
 sources:
   - SPEC.md
   - configuration-model.md
