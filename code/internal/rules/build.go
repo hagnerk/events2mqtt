@@ -70,7 +70,7 @@ func (b *builder) build() *engine.Compiled {
 	if len(b.errs) > 0 {
 		return nil
 	}
-	return engine.NewCompiled(inputs, derived, latches, outputs)
+	return engine.NewCompiled(inputs, derived, latches, outputs, b.zone, b.coordinates)
 }
 
 // registerNames validates every name and enforces uniqueness across kinds

@@ -22,6 +22,7 @@ config: ../../../../doc/example.yml
 
 scenarios:
   - name: a valve requests heat while someone is home, night cutoff at 23:00
+    skip: "story 6, deadlines"
     at: "2026-11-02T19:00:00"
     given:
       trv_living_room: heat
@@ -36,6 +37,7 @@ scenarios:
           boiler: OFF           # decided by night-cutoff
 
   - name: home empty for 30 minutes
+    skip: "story 6, deadlines"
     at: "2026-11-02T15:00:00"
     given:
       trv_living_room: heat
@@ -64,6 +66,7 @@ scenarios:
           boiler: ON            # decided by frost-protection
 
   - name: night light at night, off after 3 minutes
+    skip: "story 6, deadlines"
     at: "2026-11-02T22:00:00"
     given:
       pir_kitchen: true
@@ -87,6 +90,7 @@ scenarios:
       kitchen_lamp_3: OFF
 
   - name: switch B toggles lamps 3 and 4
+    skip: "story 5, latch events"
     at: "2026-11-02T11:00:00"
     events:
       - { topic: zigbee2mqtt/kitchen_switch_b, payload: { action: single } }

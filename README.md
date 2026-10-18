@@ -129,3 +129,7 @@ The SSH host keys of `mosquitto` and `go` are kept in the `mosquitto-ssh` and `g
 ssh-keygen -R mosquitto
 ssh-keygen -R go
 ```
+
+## Tests
+
+`go test ./...` in `code/` runs the unit tests and the behavior scenarios of `code/internal/scenario/testdata/` (see `doc/configuration.md`). Scenarios run the documented example configuration under a simulated clock.

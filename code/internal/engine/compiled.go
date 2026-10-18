@@ -1,7 +1,9 @@
 package engine
 
 import (
+	"fmt"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -88,17 +90,29 @@ type Compiled struct {
 	derived []DerivedDef
 	latches []LatchDef
 	outputs []OutputDef
+
+	zone        *time.Location
+	coordinates *Coordinates
 }
 
 // NewCompiled builds a model from definitions that rules has validated. Inputs,
 // latches and outputs are in declaration order; derived states are in
-// dependency order. It copies its arguments.
-func NewCompiled(inputs []InputDef, derived []DerivedDef, latches []LatchDef, outputs []OutputDef) *Compiled {
+// dependency order. zone is the effective time zone and coordinates the
+// location, nil when the operator set none. It copies its arguments.
+func NewCompiled(inputs []InputDef, derived []DerivedDef, latches []LatchDef, outputs []OutputDef,
+	zone *time.Location, coordinates *Coordinates) *Compiled {
+	var coords *Coordinates
+	if coordinates != nil {
+		cp := *coordinates
+		coords = &cp
+	}
 	return &Compiled{
-		inputs:  cloneInputs(inputs),
-		derived: slices.Clone(derived),
-		latches: cloneLatches(latches),
-		outputs: cloneOutputs(outputs),
+		zone:        zone,
+		coordinates: coords,
+		inputs:      cloneInputs(inputs),
+		derived:     slices.Clone(derived),
+		latches:     cloneLatches(latches),
+		outputs:     cloneOutputs(outputs),
 	}
 }
 
@@ -160,4 +174,58 @@ func cloneOutputs(in []OutputDef) []OutputDef {
 		out[i].Policies = slices.Clone(out[i].Policies)
 	}
 	return out
+}
+
+// Zone returns the effective time zone, nil when none was given.
+func (c *Compiled) Zone() *time.Location { return c.zone }
+
+// Coordinates returns a copy of the configured location, nil when none was
+// set.
+func (c *Compiled) Coordinates() *Coordinates {
+	if c.coordinates == nil {
+		return nil
+	}
+	cp := *c.coordinates
+	return &cp
+}
+
+// SinceKeys returns the since(name, value) pairs used by any expression of
+// the model, sorted by name then value and deduplicated.
+func (c *Compiled) SinceKeys() []SinceKey {
+	set := map[SinceKey]bool{}
+	add := func(e *Expr) {
+		if e == nil {
+			return
+		}
+		for _, k := range e.Since {
+			set[k] = true
+		}
+	}
+	for _, d := range c.derived {
+		add(d.Expr)
+	}
+	for _, l := range c.latches {
+		for _, t := range l.Transitions {
+			add(t.When)
+		}
+	}
+	for _, o := range c.outputs {
+		for _, p := range o.Policies {
+			add(p.When)
+		}
+	}
+	keys := make([]SinceKey, 0, len(set))
+	for k := range set {
+		keys = append(keys, k)
+	}
+	slices.SortFunc(keys, compareSinceKeys)
+	return keys
+}
+
+// compareSinceKeys orders since pairs by name, then by value.
+func compareSinceKeys(a, b SinceKey) int {
+	if a.Name != b.Name {
+		return strings.Compare(a.Name, b.Name)
+	}
+	return strings.Compare(fmt.Sprint(a.Value), fmt.Sprint(b.Value))
 }

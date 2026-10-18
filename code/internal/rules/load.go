@@ -29,8 +29,7 @@ func Load(path string, zone *time.Location, coordinates *engine.Coordinates) (c 
 			c, err = nil, Errors{{File: path, Message: fmt.Sprintf("internal error: %v", r)}}
 		}
 	}()
-	_ = zone
-	b := &builder{coordinates: coordinates}
+	b := &builder{coordinates: coordinates, zone: zone}
 	files, err := listFiles(path)
 	if err != nil {
 		return nil, Errors{{File: path, Message: fsMessage(err)}}
@@ -177,6 +176,7 @@ type rawOutput struct {
 type builder struct {
 	files       []string
 	coordinates *engine.Coordinates
+	zone        *time.Location
 	errs        Errors
 
 	inputs  []*rawInput

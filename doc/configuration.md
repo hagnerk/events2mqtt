@@ -95,3 +95,22 @@ A configuration that defines nothing (no item in any file) is refused. `ON` and 
 ## Coordinates
 
 An expression calling `sun_below_horizon` is refused when `EVENTS2MQTT_LATITUDE` and `EVENTS2MQTT_LONGITUDE` are not set.
+
+## How the rules are evaluated
+
+The engine evaluates the rules on every input message, time deadline and (re)connection, always in the same order:
+
+1. The message updates every input mapped to its topic. The payload must be a JSON object and `field` a top-level key. A payload that is not valid, a missing field, a value of the wrong type or a string that is not in the declared `values` leaves the last value in place and logs a warning naming the input. A message on a topic no input uses is ignored silently. Retained messages update inputs like any other.
+2. Derived states are computed in dependency order. A derived state that fails at run time (for example arithmetic on a never-seen input) logs a warning and is `nil`, so a condition that reads it does not match.
+3. Each output evaluates all its policies in order. The first policy whose `when` is true decides; when none is, `default` decides. Later policies are still evaluated for the trace, but are ignored.
+4. A command is published when the desired state differs from the last command (an output with no command yet always differs), when the output's `observed` input receives a valid report that differs from the last command, or on reconnection, which publishes every output. A report that differs re-sends the last command once per report, and does not change the instant of the last command. The payload is exactly `{"state":"ON"}` or `{"state":"OFF"}`.
+
+A bad payload gives one warning for each input mapped to the topic. The engine returns warnings and does not log them; the service logs them. An `Inspect` evaluation (used by `status` and `explain`) computes everything but publishes nothing and changes nothing.
+
+The `since()` history of an input or latch survives a restart. That of a derived state does not follow a change that happens while the service is down: the derived value is not saved, so the first evaluation after a restart cannot see the transition.
+
+An input that has never received a valid message is `nil` (see `expressions.md`). Latch events, `min_on`/`min_off` holds and time deadlines are not applied yet.
+
+## Behavior tests
+
+The behavior of the engine is tested with YAML fixtures under `code/internal/scenario/testdata/`, replayed by `go test ./internal/scenario` under a simulated clock. They are never part of a rule configuration. A fixture holds `settings`, `config` and `scenarios`. A scenario has `name`, optional `skip` (a reason; the scenario is reported as skipped), `at`, `given`, `events`, `expect` and `then`. A `then` step has `at`, `set` (input values sent as messages), `events` and `expect`.

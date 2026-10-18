@@ -1,0 +1,289 @@
+package engine
+
+import (
+	"encoding/json"
+	"fmt"
+	"math"
+	"slices"
+	"time"
+)
+
+// Trigger is what makes the engine take a Step. It is sealed: Message,
+// Deadline, Reconnect and Inspect are the only implementations.
+type Trigger interface {
+	trigger()
+}
+
+// Message is an MQTT message, forwarded unchanged by the adapter.
+type Message struct {
+	Topic    string
+	Payload  []byte
+	Retained bool
+}
+
+// Deadline fires when a reported deadline is reached.
+type Deadline struct{}
+
+// Reconnect fires after (re)connecting: every output is published again.
+type Reconnect struct{}
+
+// Inspect evaluates everything without changing or publishing anything.
+type Inspect struct{}
+
+func (Message) trigger()   {}
+func (Deadline) trigger()  {}
+func (Reconnect) trigger() {}
+func (Inspect) trigger()   {}
+
+// Publication is a command to send to an output's topic.
+type Publication struct {
+	Output string
+	Topic  string
+	// State is "ON" or "OFF".
+	State string
+	// Payload is exactly {"state":"ON"} or {"state":"OFF"}.
+	Payload []byte
+	// Reason is "changed", "observed" or "reconnect".
+	Reason string
+}
+
+// Result is what a Step reports besides the new State.
+type Result struct {
+	// Desired is the desired state of every output, by name.
+	Desired      map[string]string
+	Publications []Publication
+	// StateChanged is true when the persisted view of the state changed.
+	StateChanged bool
+	// Deadline is the earliest instant the result may change; zero means none.
+	Deadline time.Time
+	// Traces holds one trace per output, in declaration order.
+	Traces []Trace
+	// Derived holds the value of every derived state; nil if it could not be
+	// evaluated.
+	Derived  map[string]any
+	Warnings []Warning
+}
+
+// Step is the single entry point of the engine (AD-1): it applies trigger at
+// instant now to state and returns the new state and the result. It never
+// modifies anything reachable from its arguments.
+func Step(c *Compiled, state State, now time.Time, trigger Trigger) (State, Result) {
+	_, inspect := trigger.(Inspect)
+	work := state.clone()
+	work.ensure()
+	res := Result{
+		Desired: map[string]string{},
+		Derived: map[string]any{},
+	}
+	warn := func(item, format string, args ...any) {
+		res.Warnings = append(res.Warnings, Warning{Item: item, Message: fmt.Sprintf(format, args...)})
+	}
+
+	// Values before this Step, for the since tracking.
+	prevInputs := map[string]any{}
+	for name, e := range work.inputs {
+		prevInputs[name] = e.Value
+	}
+	prevLatches := map[string]any{}
+	for _, l := range c.latches {
+		prevLatches[l.Name] = latchValue(work, l)
+	}
+
+	// 1. Latch expiry: a seam for story 5.
+
+	// 2. The message.
+	reported := map[string]bool{}
+	if msg, ok := trigger.(Message); ok {
+		applyMessage(c, &work, msg, now, reported, warn)
+	}
+
+	vars := map[string]any{}
+	for _, in := range c.inputs {
+		vars[in.Name] = work.inputs[in.Name].Value
+	}
+	for _, l := range c.latches {
+		vars[l.Name] = latchValue(work, l)
+	}
+	keys := c.SinceKeys()
+	track := func(name string, value, prev any, at time.Time) {
+		for _, k := range keys {
+			if k.Name != name {
+				continue
+			}
+			switch {
+			case value != nil && value == k.Value:
+				delete(work.since, k)
+			case prev != nil && prev == k.Value:
+				work.since[k] = at
+			}
+		}
+	}
+	for _, in := range c.inputs {
+		track(in.Name, vars[in.Name], prevInputs[in.Name], work.inputs[in.Name].ChangedAt)
+	}
+	for _, l := range c.latches {
+		track(l.Name, vars[l.Name], prevLatches[l.Name], work.latches[l.Name].ChangedAt)
+	}
+
+	// 3. Derived states.
+	ctx := &EvalContext{
+		Vars:        vars,
+		Now:         now,
+		Zone:        c.zone,
+		Coordinates: c.coordinates,
+		Stopped:     work.since,
+	}
+	for _, d := range c.derived {
+		out, err := d.Expr.Eval(ctx)
+		if err != nil {
+			warn(d.Name, "cannot evaluate %q: %v", d.Expr.Source, err)
+			out = nil
+		}
+		if f, ok := toFloat(out); ok {
+			out = f
+		}
+		vars[d.Name] = out
+		res.Derived[d.Name] = out
+		track(d.Name, out, state.derived[d.Name], now)
+		work.derived[d.Name] = out
+	}
+
+	// 4 and 5. Outputs and publications.
+	_, reconnect := trigger.(Reconnect)
+	for _, o := range c.outputs {
+		cur := work.outputs[o.Name]
+		tr := Trace{Output: o.Name, Current: "none"}
+		if cur.commanded != "" {
+			tr.Current = cur.commanded
+		}
+		desired := o.Default
+		decided := false
+		for _, p := range o.Policies {
+			ok, err := p.When.EvalBool(ctx)
+			if err != nil {
+				warn(o.Name, "policy %q: cannot evaluate %q: %v", p.Name, p.When.Source, err)
+				ok = false
+			}
+			pt := PolicyTrace{Name: p.Name, Expr: p.When.Source, Value: ok}
+			switch {
+			case decided:
+				pt.Ignored = true
+			case ok:
+				pt.Decides = true
+				decided = true
+				desired = p.State
+			}
+			tr.Policies = append(tr.Policies, pt)
+		}
+		tr.Desired = desired
+		res.Traces = append(res.Traces, tr)
+		res.Desired[o.Name] = desired
+		if inspect {
+			continue
+		}
+		reason := ""
+		switch {
+		case cur.commanded != desired:
+			reason = "changed"
+		case o.Observed != "" && reported[o.Observed] && work.inputs[o.Observed].Value != cur.commanded:
+			reason = "observed"
+		case reconnect:
+			reason = "reconnect"
+		}
+		if reason == "" {
+			continue
+		}
+		next := cur
+		next.publishedAt = now
+		// Only a change moves the commanded state; a re-send repeats it.
+		if reason == "changed" {
+			next.commanded = desired
+			next.changedAt = now
+		}
+		work.outputs[o.Name] = next
+		res.Publications = append(res.Publications, Publication{
+			Output:  o.Name,
+			Topic:   o.Topic,
+			State:   next.commanded,
+			Payload: []byte(`{"state":"` + next.commanded + `"}`),
+			Reason:  reason,
+		})
+	}
+	if inspect {
+		return state.clone(), res
+	}
+	res.StateChanged = !snapshotsEqual(Export(work), Export(state))
+	return work, res
+}
+
+// latchValue returns the value of l, its initial value until it changes.
+func latchValue(s State, l LatchDef) any {
+	if e, ok := s.latches[l.Name]; ok && e.Value != nil {
+		return e.Value
+	}
+	return l.Initial
+}
+
+// applyMessage updates every input mapped to the message topic. A problem
+// leaves the last value in place and gives a warning naming the input.
+func applyMessage(c *Compiled, s *State, msg Message, now time.Time, reported map[string]bool, warn func(item, format string, args ...any)) {
+	var payload map[string]any
+	var decodeErr error
+	decoded := false
+	for _, in := range c.inputs {
+		if in.Topic != msg.Topic {
+			continue
+		}
+		if !decoded {
+			decoded = true
+			decodeErr = json.Unmarshal(msg.Payload, &payload)
+			if decodeErr == nil && payload == nil {
+				decodeErr = fmt.Errorf("the payload is not a JSON object")
+			}
+		}
+		if decodeErr != nil {
+			warn(in.Name, "ignored message on %s: invalid payload: %v", msg.Topic, decodeErr)
+			continue
+		}
+		raw, ok := payload[in.Field]
+		if !ok || raw == nil {
+			warn(in.Name, "ignored message on %s: field %q is missing", msg.Topic, in.Field)
+			continue
+		}
+		value, problem := coerce(in, raw)
+		if problem != "" {
+			warn(in.Name, "ignored message on %s: field %q %s", msg.Topic, in.Field, problem)
+			continue
+		}
+		reported[in.Name] = true
+		if cur, ok := s.inputs[in.Name]; !ok || cur.Value != value {
+			s.inputs[in.Name] = Entry{Value: value, ChangedAt: now}
+		}
+	}
+}
+
+// coerce checks a decoded JSON value against the declaration of in.
+func coerce(in InputDef, raw any) (any, string) {
+	switch in.Kind {
+	case KindBool:
+		if b, ok := raw.(bool); ok {
+			return b, ""
+		}
+		return nil, fmt.Sprintf("is not a bool: %v", raw)
+	case KindNumber:
+		if f, ok := raw.(float64); ok && !math.IsNaN(f) && !math.IsInf(f, 0) {
+			return f, ""
+		}
+		return nil, fmt.Sprintf("is not a number: %v", raw)
+	case KindString:
+		s, ok := raw.(string)
+		if !ok {
+			return nil, fmt.Sprintf("is not a string: %v", raw)
+		}
+		if len(in.Values) > 0 && !slices.Contains(in.Values, s) {
+			return nil, fmt.Sprintf("has undeclared value %q", s)
+		}
+		return s, ""
+	}
+	return nil, "has an unsupported type"
+}
