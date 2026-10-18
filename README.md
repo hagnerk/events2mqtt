@@ -1,5 +1,35 @@
 # Events2mqtt
 
+A headless rule engine for MQTT. It reads device messages (typically from Zigbee2MQTT), computes the desired state of every actuator from the current inputs and the time of day, and publishes a command only when that state changes. Rules are written in YAML; every operation is available from the CLI.
+
+Documentation:
+
+- [doc/configuration.md](doc/configuration.md): the rule model (inputs, derived states, latches, outputs), `conf.d/`, errors, time deadlines.
+- [doc/expressions.md](doc/expressions.md): the expression language and its functions.
+- [doc/known-behaviors.md](doc/known-behaviors.md): behaviors that follow from the model and are worth knowing.
+- [doc/example.yml](doc/example.yml): a complete reference configuration.
+
+## Installation
+
+Each release publishes statically linked binaries for `linux_amd64`, `linux_arm64`, `linux_armv7` and `darwin_arm64`, as `events2mqtt_<version>_<platform>.tar.gz` archives with a `checksums.txt` file, on the [releases page](https://github.com/hagnerk/events2mqtt/releases). There is no Docker image, and `go install` is not supported.
+
+Download the archive for your platform and its checksums, verify and install it. For example on an Alpine LXC container on an x86-64 Proxmox host (use `linux_arm64` or `linux_armv7` for ARM boards):
+
+```sh
+version=v0.9.0   # the release you want
+platform=linux_amd64
+base=https://github.com/hagnerk/events2mqtt/releases/download/$version
+wget "$base/events2mqtt_${version}_${platform}.tar.gz" "$base/checksums.txt"
+grep " events2mqtt_${version}_${platform}.tar.gz\$" checksums.txt | sha256sum -c -
+tar -xzf "events2mqtt_${version}_${platform}.tar.gz"
+install -m 0755 "events2mqtt_${version}_${platform}/events2mqtt" /usr/local/bin/events2mqtt
+events2mqtt help
+```
+
+On Alpine, `wget` and `tar` come with BusyBox and `sha256sum` is available. The binary embeds the time zone database, so no `tzdata` package is needed.
+
+To run it as a service, put the settings in environment variables (see [Settings](#settings)), point `EVENTS2MQTT_CONFIG` at your rules and `EVENTS2MQTT_STATE_FILE` at a writable path, check the rules with `events2mqtt check`, then start `events2mqtt run` under your init system. On Alpine with OpenRC, an init script that sets these variables and runs `events2mqtt run` in the foreground (for example with `supervise-daemon`) is enough; the service logs on stderr and stops cleanly on `SIGTERM`.
+
 ## Usage
 
 ### Commands
@@ -196,3 +226,7 @@ ssh-keygen -R go
 `go test ./...` in `code/` runs the unit tests and the behavior scenarios of `code/internal/scenario/testdata/` (see `doc/configuration.md`). Scenarios run the documented example configuration under a simulated clock.
 
 The end-to-end test runs the engine in-process, under a forged clock, against a real Mosquitto broker and `doc/example.yml`; it is behind the `integration` build tag. `code/test/run-integration-tests.sh` starts the broker of `code/test/docker-compose.yml` (plaintext, port 1883, no authentication), runs `go test -tags integration ./...` with `EVENTS2MQTT_MQTT_HOST` and `EVENTS2MQTT_MQTT_PORT` set, and tears the broker down. When `EVENTS2MQTT_MQTT_HOST` is already set, the script uses that broker and starts nothing, which is how to run it in the development containers (`EVENTS2MQTT_MQTT_HOST=mosquitto`).
+
+## Releases
+
+Pushing a tag named `v*` starts `.github/workflows/release.yml`. The workflow runs these gates, and any failure blocks the release: `gofmt`, `go vet` and staticcheck (also with the `integration` tag), the unit and scenario tests, and `code/test/run-integration-tests.sh` against a Mosquitto broker started with the Docker of the runner. Only then does it build the four archives with `CGO_ENABLED=0` and `-ldflags "-s -w -X main.Version=<tag>"`, and publish them with `checksums.txt` as a GitHub release.
