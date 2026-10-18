@@ -1,0 +1,55 @@
+# Expressions
+
+Derived states, latch `when` conditions and output policy `when` conditions are written in a small expression language (based on [expr](https://expr-lang.org/)). An expression is compiled once, when the rules are loaded; an expression that does not compile refuses the start of the service.
+
+## What an expression can read
+
+- Inputs, derived states and latches, by name. A name is a bool, a number or a string, as declared.
+- In a latch `when` only, `state_age`: the time since the latch's last transition, comparable with a `duration(...)`.
+- Literals (`true`, `7`, `"heat"`, `["low", "high"]`), the operators `not` (`!`), `and` (`&&`), `or` (`||`), `==`, `!=`, `<`, `<=`, `>`, `>=`, `in`, `not in`, the ternary `?:`, and the functions below. No other function exists.
+
+## Functions
+
+| Function | Result |
+|---|---|
+| `any(a, b, ...)` | `true` if at least one boolean argument is true. |
+| `all(a, b, ...)` | `true` if every boolean argument is true. |
+| `duration("30m")` | A duration, in Go syntax (`90s`, `1h30m`, `-20m`). The argument must be a literal. |
+| `since(name, value)` | How long `name` has not equalled `value`. See below. |
+| `time_between("23:00", "06:00")` | `true` while the local time of day is in the range, start included and end excluded. A range may cross midnight. Both arguments must be two-digit `HH:MM` literals and must differ. |
+| `sun_below_horizon(offset)` | `true` while the sun is below the horizon at the configured coordinates. The optional `offset` is a duration literal shorter than 24h, added to every sunrise and sunset: `"-20m"` makes the night start 20 minutes before sunset and end 20 minutes before sunrise. In a polar day or night there is no transition. Needs `EVENTS2MQTT_LATITUDE` and `EVENTS2MQTT_LONGITUDE`. |
+
+`time_between` and `sun_below_horizon` read the time zone resolved from `EVENTS2MQTT_TIMEZONE` (see the README).
+
+### `since(name, value)`
+
+- `name` is the bare name of an input, derived state or latch; it cannot be an expression.
+- `value` is a literal: `true` or `false` for a bool, or a string declared in the item's `values` for a string. A number is refused.
+- The result is 0 while `name` equals `value`. Otherwise it is the time since `name` last stopped equalling `value`, or infinite if it never did (for example before the first message).
+- The result can only be compared, with `<`, `<=`, `>` or `>=`, against a duration: `since(any_motion, true) < duration("30m")`. Any other use is refused at load.
+- To measure several inputs together, declare a derived state (`any_motion: any(a, b, c)`) and write `since(any_motion, true)`.
+
+## Inputs that never reported
+
+An input that has not received a value yet is `nil`:
+
+- `nil` is false in a boolean context: `pir_kitchen` is false, `not pir_kitchen` is true.
+- `<`, `<=`, `>` and `>=` with `nil` are false.
+- `==` and `!=` compare normally: `trv == "heat"` is false and `trv != "heat"` is true.
+- `any(...)` is therefore true as soon as one operand is true, and `all(...)` stays false until every operand is true.
+- `== nil` and `!= nil` test it explicitly: `trv == "heat" or trv == nil` treats a silent valve as requesting heat.
+
+The arithmetic operators (`+`, `-`, `*`, `/`, `%`, `**`) and the other expr operators exist but are not part of the rule model. Arithmetic on `nil` cannot be answered: the condition is logged as an error and does not match.
+
+## Refused at load
+
+Each of these is reported with its position in the expression:
+
+- an unknown name or function;
+- a comparison between different types (`temp < "7"`, `temp == "7"`);
+- a string compared with a value its `values` do not declare (`== "hot"` when the values are `[heat, idle]`);
+- `any` or `all` with no argument or a non-boolean one;
+- `duration`, `time_between` or `sun_below_horizon` with an argument that is not a valid literal;
+- `since` outside the forms above.
+
+Whether `sun_below_horizon` has coordinates, whether a derived state is part of a cycle, and `time_between` bounds that fall in a daylight saving time transition hour are checked when the whole configuration is loaded.
