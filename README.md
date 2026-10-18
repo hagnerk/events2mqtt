@@ -1,5 +1,65 @@
 # Events2mqtt
 
+## Usage
+
+> Only `help` is functional so far. The other commands already validate their arguments and settings, then stop with "not implemented yet".
+
+### Commands
+
+```sh
+events2mqtt <command> [argument]
+```
+
+| Command | Purpose |
+|---|---|
+| `run` | Start the service. |
+| `check [path]` | Validate the rule configuration without starting the service. A `path` given here overrides `EVENTS2MQTT_CONFIG`. |
+| `status` | Show every input, latch and output with its value and the instant it last changed, plus every derived state, read from the state file. |
+| `explain <output>` | Show how each policy of an output evaluates and which one decides. |
+| `help` | Print this usage. `events2mqtt` alone, `-h` and `--help` do the same. |
+
+`events2mqtt` alone only prints help; it never starts the service.
+
+Logs and errors are written to stderr, command output to stdout. Log record timestamps are in UTC.
+
+### Exit codes
+
+| Code | Meaning |
+|---|---|
+| `0` | Success. |
+| `1` | Validation or runtime error, such as an invalid setting. |
+| `2` | Usage error: an unknown command or a wrong number of arguments. |
+
+### Settings
+
+Settings come only from environment variables. An empty variable is treated as unset. Every invalid setting is reported at once, one line each, starting with the variable name.
+
+| Variable | Purpose | Default |
+|---|---|---|
+| `EVENTS2MQTT_CONFIG` | Path to the YAML file or to the `conf.d/` directory | required by `run`, `check`, `status` and `explain`; `check` accepts a path argument instead |
+| `EVENTS2MQTT_STATE_FILE` | Path to the persisted state | required by `run`, `status` and `explain` |
+| `EVENTS2MQTT_MQTT_HOST` | Broker host | required by `run` |
+| `EVENTS2MQTT_MQTT_PORT` | Broker port, from 1 to 65535 | `1883` |
+| `EVENTS2MQTT_MQTT_USERNAME` | Broker user | none |
+| `EVENTS2MQTT_MQTT_PASSWORD` | Broker password, never logged | none |
+| `EVENTS2MQTT_MQTT_CLIENT_ID` | MQTT client identifier | `events2mqtt` |
+| `EVENTS2MQTT_TIMEZONE` | IANA time zone name, such as `Europe/Paris` | the system time zone, if one is configured (see below) |
+| `EVENTS2MQTT_LATITUDE` | Latitude for sunrise and sunset, from -90 to 90 | none; set both coordinates or neither |
+| `EVENTS2MQTT_LONGITUDE` | Longitude for sunrise and sunset, from -180 to 180 | none; set both coordinates or neither |
+| `EVENTS2MQTT_DRY_RUN` | `true` computes and logs decisions without publishing or writing the state file | `false` |
+| `EVENTS2MQTT_LOG_LEVEL` | `debug`, `info`, `warn` or `error` | `info` |
+
+The broker settings and `EVENTS2MQTT_DRY_RUN` are read by `run` only. The coordinates, when set, are validated by every command.
+
+The time zone is resolved in this order:
+
+1. `EVENTS2MQTT_TIMEZONE`, when set. An unknown name is refused.
+2. Otherwise `TZ`, when set and not empty. It must be an IANA name, optionally with a leading `:`, which is ignored. An unknown name, an absolute path or a POSIX rule string such as `CET-1CEST` is refused.
+3. Otherwise `/etc/localtime`, when it exists. Its zone is named after the path that follows `zoneinfo/` in its symlink target, such as `Europe/Paris`. A plain file, or a symlink without `zoneinfo/` in its target, is shown as `Local`.
+4. Otherwise every command refuses to run. The engine never falls back to UTC silently; set `EVENTS2MQTT_TIMEZONE=UTC` to use UTC.
+
+The binary embeds the time zone database, so a host without the `tzdata` package still works.
+
 ## Developer setup
 
 ### The Git hooks
