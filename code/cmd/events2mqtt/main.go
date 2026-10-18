@@ -52,7 +52,7 @@ var commands = map[string]command{
 		parse: func(args []string) (config.Needs, string, error) {
 			return config.Needs{ConfigPath: true, StateFile: true, MQTT: true}, "", arity(args, 0, 0)
 		},
-		exec: notImplemented,
+		exec: execRun,
 	},
 	"check": {
 		parse: func(args []string) (config.Needs, string, error) {
@@ -155,12 +155,6 @@ func arity(args []string, lowest, highest int) error {
 		return fmt.Errorf("expected %d argument(s), got %d", lowest, len(args))
 	}
 	return fmt.Errorf("expected %d to %d argument(s), got %d", lowest, highest, len(args))
-}
-
-// notImplemented stands in for a command until its story lands.
-func notImplemented(inv invocation) int {
-	inv.log.Error("not implemented yet", "command", inv.name)
-	return exitError
 }
 
 func usageError(stderr io.Writer, err error) int {

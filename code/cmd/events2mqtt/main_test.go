@@ -2,12 +2,16 @@ package main
 
 import (
 	"bytes"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/hagnerk/events2mqtt/code/internal/config"
 )
@@ -165,19 +169,6 @@ func TestSettingsErrors(t *testing.T) {
 	}
 }
 
-func TestRunNotImplemented(t *testing.T) {
-	r := invoke(t, fullEnv(), "run")
-	if r.code != exitError {
-		t.Errorf("exit code = %d, want 1", r.code)
-	}
-	if !strings.Contains(r.stderr, "not implemented yet") || !strings.Contains(r.stderr, "component=main") {
-		t.Errorf("stderr = %q", r.stderr)
-	}
-	if r.stdout != "" {
-		t.Errorf("stdout = %q, want empty", r.stdout)
-	}
-}
-
 func TestCheckValid(t *testing.T) {
 	path := writeConfig(t, validConfig)
 	r := invoke(t, map[string]string{config.EnvTimezone: "Europe/Paris"}, "check", path)
@@ -303,5 +294,119 @@ func TestPasswordNeverLogged(t *testing.T) {
 	}
 	if strings.Contains(r.stderr, "hunter2-secret") {
 		t.Errorf("password leaked: %q", r.stderr)
+	}
+}
+
+func TestRunInvalidRulesExitsOne(t *testing.T) {
+	env := fullEnv()
+	env[config.EnvConfig] = writeConfig(t, invalidConfig)
+	env[config.EnvStateFile] = filepath.Join(t.TempDir(), "state.json")
+	r := invoke(t, env, "run")
+	if r.code != exitError || r.stdout != "" {
+		t.Fatalf("code=%d stdout=%q, want 1 and nothing", r.code, r.stdout)
+	}
+	if !strings.Contains(r.stderr, `input "x": unknown key "tpe"`) {
+		t.Errorf("stderr = %q", r.stderr)
+	}
+}
+
+func TestRunMissingSettingsExitsOne(t *testing.T) {
+	r := invoke(t, map[string]string{config.EnvTimezone: "Europe/Paris"}, "run")
+	if r.code != exitError || !strings.Contains(r.stderr, config.EnvMQTTHost+": required but not set") {
+		t.Errorf("code=%d stderr=%q", r.code, r.stderr)
+	}
+}
+
+// closedPort returns a local port where nothing listens.
+func closedPort(t *testing.T) string {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	return strconv.Itoa(l.Addr().(*net.TCPAddr).Port)
+}
+
+func TestRunRefusedBrokerExitsOneAfterStartupSteps(t *testing.T) {
+	old := brokerConnectTimeout
+	brokerConnectTimeout = 300 * time.Millisecond
+	t.Cleanup(func() { brokerConnectTimeout = old })
+
+	dir := t.TempDir()
+	state := filepath.Join(dir, "state.json")
+	stale := state + ".tmp-12345"
+	if err := os.WriteFile(stale, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	env := fullEnv()
+	env[config.EnvConfig] = writeConfig(t, validConfig)
+	env[config.EnvStateFile] = state
+	env[config.EnvMQTTHost] = "127.0.0.1"
+	env[config.EnvMQTTPort] = closedPort(t)
+	env[config.EnvMQTTPassword] = "hunter2"
+	r := invoke(t, env, "run")
+	if r.code != exitError || r.stdout != "" {
+		t.Fatalf("code=%d stdout=%q, want 1 and nothing", r.code, r.stdout)
+	}
+	for _, want := range []string{"time zone", "Europe/Paris", "removed a stale temporary state file", "connect to 127.0.0.1"} {
+		if !strings.Contains(r.stderr, want) {
+			t.Errorf("stderr lacks %q:\n%s", want, r.stderr)
+		}
+	}
+	if strings.Contains(r.stderr, "hunter2") {
+		t.Error("the password was logged")
+	}
+	if _, err := os.Stat(stale); err == nil {
+		t.Error("the stale temporary file is still there")
+	}
+	if _, err := os.Stat(state); err == nil {
+		t.Error("a failed start wrote the state file")
+	}
+}
+
+func TestStatusKeepsStaleTemporaryFiles(t *testing.T) {
+	dir := t.TempDir()
+	state := filepath.Join(dir, "state.json")
+	stale := state + ".tmp-1"
+	if err := os.WriteFile(stale, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	env := fullEnv()
+	env[config.EnvConfig] = writeConfig(t, validConfig)
+	env[config.EnvStateFile] = state
+	if r := invoke(t, env, "status"); r.code != exitOK {
+		t.Fatalf("status: %d %s", r.code, r.stderr)
+	}
+	if _, err := os.Stat(stale); err != nil {
+		t.Error("status removed a temporary file")
+	}
+}
+
+func TestDryRunWarnsAboutTheDefaultClientID(t *testing.T) {
+	old := brokerConnectTimeout
+	brokerConnectTimeout = 100 * time.Millisecond
+	t.Cleanup(func() { brokerConnectTimeout = old })
+
+	env := fullEnv()
+	env[config.EnvConfig] = writeConfig(t, validConfig)
+	env[config.EnvStateFile] = filepath.Join(t.TempDir(), "state.json")
+	env[config.EnvMQTTHost] = "127.0.0.1"
+	env[config.EnvMQTTPort] = closedPort(t)
+	env[config.EnvDryRun] = "true"
+	if r := invoke(t, env, "run"); !strings.Contains(r.stderr, "default MQTT client id") {
+		t.Errorf("no warning with the default client id:\n%s", r.stderr)
+	}
+	env[config.EnvMQTTClientID] = "events2mqtt-dry"
+	if r := invoke(t, env, "run"); strings.Contains(r.stderr, "default MQTT client id") {
+		t.Errorf("warning with a custom client id:\n%s", r.stderr)
+	}
+}
+
+func TestShutdownSignals(t *testing.T) {
+	for _, want := range []os.Signal{syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP} {
+		if !slices.Contains(shutdownSignals, want) {
+			t.Errorf("shutdownSignals lacks %v", want)
+		}
 	}
 }

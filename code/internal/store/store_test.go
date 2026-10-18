@@ -4,6 +4,7 @@ import (
 	"flag"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -229,4 +230,120 @@ func TestZeroInstantRoundTrips(t *testing.T) {
 	if len(warns) != 0 || !snap.Latches["l"].ChangedAt.IsZero() {
 		t.Errorf("snap %+v warns %v", snap, warns)
 	}
+}
+
+func TestRemoveStaleDeletesOnlyTemporaryFiles(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "state.json")
+	keep := []string{path, filepath.Join(dir, "state.json.bak-v9"), filepath.Join(dir, "other.json.tmp-1")}
+	stale := []string{filepath.Join(dir, "state.json.tmp-123"), filepath.Join(dir, "state.json.tmp-456")}
+	for _, p := range append(slices.Clone(keep), stale...) {
+		if err := os.WriteFile(p, []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	removed, err := store.New(path, time.UTC).RemoveStale()
+	if err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(removed)
+	if !slices.Equal(removed, stale) {
+		t.Errorf("removed %v, want %v", removed, stale)
+	}
+	for _, p := range keep {
+		if _, err := os.Stat(p); err != nil {
+			t.Errorf("%s: %v", p, err)
+		}
+	}
+	// A missing directory is not an error.
+	if _, err := store.New(filepath.Join(dir, "missing", "s.json"), nil).RemoveStale(); err != nil {
+		t.Errorf("missing directory: %v", err)
+	}
+}
+
+func TestStatusStyleLoadNeverRemovesOrBacksUp(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "state.json")
+	stale := path + ".tmp-1"
+	for p, c := range map[string]string{path: `{"version":9}`, stale: "x"} {
+		if err := os.WriteFile(p, []byte(c), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f := store.New(path, time.UTC)
+	f.Load()
+	for _, p := range []string{stale, path} {
+		if _, err := os.Stat(p); err != nil {
+			t.Errorf("Load touched %s: %v", p, err)
+		}
+	}
+	if _, err := os.Stat(path + ".bak-v9"); err == nil {
+		t.Error("Load wrote a backup")
+	}
+}
+
+func TestUnknownVersionIsBackedUpByTheFirstSave(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "state.json")
+	original := `{"version":7,"future":"data"}`
+	if err := os.WriteFile(path, []byte(original), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f := store.New(path, time.UTC)
+	if f.BackupPath() != "" {
+		t.Error("backup path before Load")
+	}
+	if _, warns := f.Load(); len(warns) != 1 {
+		t.Fatalf("warnings: %v", warns)
+	}
+	want := path + ".bak-v7"
+	if f.BackupPath() != want {
+		t.Fatalf("BackupPath() = %q, want %q", f.BackupPath(), want)
+	}
+	at := time.Date(2026, 10, 18, 10, 0, 0, 0, time.UTC)
+	if err := f.Save(snapshotAtForTest(at)); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(want); err != nil || string(got) != original {
+		t.Errorf("backup = %q, %v", got, err)
+	}
+	if snap, warns := f.Load(); len(warns) != 0 || snap.Outputs["boiler"].Value != "ON" {
+		t.Errorf("new file: %v, %v", snap, warns)
+	}
+	// A second Save does not copy again.
+	if err := os.WriteFile(want, []byte("kept"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Save(snapshotAtForTest(at)); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(want); string(got) != "kept" {
+		t.Errorf("backup rewritten: %q", got)
+	}
+}
+
+func TestFailedBackupAbortsSaveAndKeepsTheFile(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "state.json")
+	original := `{"version":7}`
+	if err := os.WriteFile(path, []byte(original), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// A directory in the way makes the backup impossible.
+	if err := os.Mkdir(path+".bak-v7", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	f := store.New(path, time.UTC)
+	f.Load()
+	err := f.Save(snapshotAtForTest(time.Date(2026, 10, 18, 10, 0, 0, 0, time.UTC)))
+	if err == nil || !strings.Contains(err.Error(), "back up") {
+		t.Fatalf("Save error = %v", err)
+	}
+	if got, _ := os.ReadFile(path); string(got) != original {
+		t.Errorf("file changed: %q", got)
+	}
+}
+
+func snapshotAtForTest(at time.Time) engine.Snapshot {
+	return engine.Snapshot{Outputs: map[string]engine.Entry{"boiler": {Value: "ON", ChangedAt: at}}}
 }

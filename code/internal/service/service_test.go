@@ -1,0 +1,503 @@
+package service_test
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/hagnerk/events2mqtt/code/internal/clock"
+	"github.com/hagnerk/events2mqtt/code/internal/engine"
+	"github.com/hagnerk/events2mqtt/code/internal/mqtt"
+	"github.com/hagnerk/events2mqtt/code/internal/rules"
+	"github.com/hagnerk/events2mqtt/code/internal/service"
+)
+
+const rulesYAML = `
+inputs:
+  valve:
+    topic: t/valve
+    field: state
+    type: string
+    values: [heat, idle]
+latches:
+  lamp:
+    values: [off, on]
+    initial: off
+    events:
+      press:
+        topic: t/switch
+        field: action
+        equals: single
+    transitions:
+      - on: press
+        from: [off]
+        to: on
+      - on: press
+        from: [on]
+        to: off
+outputs:
+  boiler:
+    topic: t/boiler/set
+    default: OFF
+    min_on: 5m
+    policies:
+      - name: demand
+        when: valve == "heat"
+        state: ON
+  light:
+    topic: t/light/set
+    default: OFF
+    policies:
+      - name: switch
+        when: lamp == "on"
+        state: ON
+`
+
+var start = time.Date(2026, 10, 18, 12, 0, 0, 0, time.UTC)
+
+type pub struct{ topic, payload string }
+
+// fakeClient is a broker connection driven by the test.
+type fakeClient struct {
+	mu             sync.Mutex
+	handler        mqtt.Handler
+	connectErr     error
+	publishErr     error
+	disconnected   int
+	savesAtConnect int
+	published      chan pub
+	store          *fakeStore
+}
+
+func (f *fakeClient) Connect(topics []string, h mqtt.Handler) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.savesAtConnect = f.store.count()
+	if f.connectErr != nil {
+		return f.connectErr
+	}
+	f.handler = h
+	h.OnConnected()
+	return nil
+}
+
+func (f *fakeClient) Publish(topic string, payload []byte) error {
+	f.mu.Lock()
+	err := f.publishErr
+	f.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	f.published <- pub{topic, string(payload)}
+	return nil
+}
+
+func (f *fakeClient) Disconnect() {
+	f.mu.Lock()
+	f.disconnected++
+	f.mu.Unlock()
+}
+
+func (f *fakeClient) h() mqtt.Handler {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.handler
+}
+
+func (f *fakeClient) deliver(topic, payload string, retained bool) {
+	f.h().OnMessage(topic, []byte(payload), retained)
+}
+
+func (f *fakeClient) setPublishErr(err error) {
+	f.mu.Lock()
+	f.publishErr = err
+	f.mu.Unlock()
+}
+
+type fakeStore struct {
+	mu    sync.Mutex
+	saves []engine.Snapshot
+}
+
+func (s *fakeStore) Load() (engine.Snapshot, []engine.Warning) { return engine.Snapshot{}, nil }
+
+func (s *fakeStore) Save(snap engine.Snapshot) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.saves = append(s.saves, snap)
+	return nil
+}
+
+func (s *fakeStore) count() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.saves)
+}
+
+func (s *fakeStore) last() engine.Snapshot {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.saves[len(s.saves)-1]
+}
+
+type lockedBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *lockedBuffer) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *lockedBuffer) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
+}
+
+type harness struct {
+	t      *testing.T
+	client *fakeClient
+	store  *fakeStore
+	clock  *clock.Forged
+	logs   *lockedBuffer
+	cancel context.CancelFunc
+	done   chan error
+	gone   bool
+}
+
+type options struct {
+	dryRun      bool
+	saveAtStart bool
+	connectErr  error
+}
+
+func compile(t *testing.T) *engine.Compiled {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "rules.yaml")
+	if err := os.WriteFile(path, []byte(rulesYAML), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c, err := rules.Load(path, time.UTC, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+func run(t *testing.T, o options) *harness {
+	t.Helper()
+	compiled := compile(t)
+	state, warns := engine.Restore(compiled, engine.Snapshot{})
+	if len(warns) != 0 {
+		t.Fatal(warns)
+	}
+	st := &fakeStore{}
+	client := &fakeClient{published: make(chan pub, 100), store: st, connectErr: o.connectErr}
+	logs := &lockedBuffer{}
+	h := &harness{t: t, client: client, store: st, clock: clock.NewForged(start), logs: logs, done: make(chan error, 1)}
+	log := slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{
+		Level: slog.LevelDebug,
+		ReplaceAttr: func(_ []string, a slog.Attr) slog.Attr {
+			if a.Key == slog.TimeKey {
+				return slog.Attr{}
+			}
+			return a
+		},
+	}))
+	svc := service.New(service.Config{
+		Compiled: compiled, State: state, Store: st, Client: client, Clock: h.clock,
+		Log: log, DryRun: o.dryRun, SaveAtStart: o.saveAtStart,
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	h.cancel = cancel
+	go func() { h.done <- svc.Run(ctx) }()
+	t.Cleanup(func() {
+		cancel()
+		if h.gone {
+			return
+		}
+		select {
+		case <-h.done:
+		case <-time.After(5 * time.Second):
+		}
+	})
+	return h
+}
+
+func (h *harness) next() pub {
+	h.t.Helper()
+	select {
+	case p := <-h.client.published:
+		return p
+	case <-time.After(5 * time.Second):
+		h.t.Fatal("no publication")
+		return pub{}
+	}
+}
+
+// expect reads the next publications and compares them, in order.
+func (h *harness) expect(want ...pub) {
+	h.t.Helper()
+	var got []pub
+	for range want {
+		got = append(got, h.next())
+	}
+	if !slices.Equal(got, want) {
+		h.t.Fatalf("publications = %v, want %v", got, want)
+	}
+}
+
+func (h *harness) stop() error {
+	h.t.Helper()
+	h.gone = true
+	h.cancel()
+	select {
+	case err := <-h.done:
+		return err
+	case <-time.After(5 * time.Second):
+		h.t.Fatal("Run did not return")
+		return nil
+	}
+}
+
+func waitFor(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+var (
+	boilerOff = pub{"t/boiler/set", `{"state":"OFF"}`}
+	boilerOn  = pub{"t/boiler/set", `{"state":"ON"}`}
+	lightOff  = pub{"t/light/set", `{"state":"OFF"}`}
+	lightOn   = pub{"t/light/set", `{"state":"ON"}`}
+)
+
+func TestTopicsCoverInputsAndLatchEvents(t *testing.T) {
+	got := service.Topics(compile(t))
+	if want := []string{"t/switch", "t/valve"}; !slices.Equal(got, want) {
+		t.Errorf("Topics = %v, want %v", got, want)
+	}
+}
+
+func TestMessageChangesDecisionOnceAndIsSaved(t *testing.T) {
+	h := run(t, options{})
+	h.expect(boilerOff, lightOff) // the Reconnect Step after the first connect
+	h.client.deliver("t/valve", `{"state":"heat"}`, false)
+	h.client.deliver("t/valve", `{"state":"heat"}`, false) // no change
+	h.client.deliver("t/switch", `{"action":"single"}`, false)
+	h.expect(boilerOn, lightOn)
+	// The sentinel above proves the repeated message produced nothing, and
+	// saves happen before publications: reconnect, heat, press.
+	if n := h.store.count(); n != 3 {
+		t.Errorf("saves = %d, want 3", n)
+	}
+	if got := h.store.last().Outputs["boiler"].Value; got != "ON" {
+		t.Errorf("saved boiler = %v", got)
+	}
+}
+
+func TestDeadlineReleasesAHold(t *testing.T) {
+	h := run(t, options{})
+	h.expect(boilerOff, lightOff)
+	h.client.deliver("t/valve", `{"state":"heat"}`, false)
+	h.expect(boilerOn)
+	h.client.deliver("t/valve", `{"state":"idle"}`, false) // held for min_on
+	want := start.Add(5 * time.Minute)
+	waitFor(t, "the hold deadline", func() bool {
+		at, ok := h.clock.NextDeadline()
+		return ok && at.Equal(want)
+	})
+	h.clock.Advance(5 * time.Minute)
+	h.expect(boilerOff)
+}
+
+func TestReconnectPublishesEveryOutputOnce(t *testing.T) {
+	h := run(t, options{})
+	h.expect(boilerOff, lightOff)
+	h.client.handler.OnConnected()
+	h.expect(boilerOff, lightOff)
+	h.client.deliver("t/switch", `{"action":"single"}`, false)
+	h.expect(lightOn)
+}
+
+func TestOutageCommandsAreDropped(t *testing.T) {
+	h := run(t, options{})
+	h.expect(boilerOff, lightOff)
+	h.client.setPublishErr(mqtt.ErrNotConnected)
+	h.client.deliver("t/valve", `{"state":"heat"}`, false)
+	waitFor(t, "the drop warning", func() bool { return strings.Contains(h.logs.String(), "dropped while disconnected") })
+	// The broker comes back: the Reconnect Step republishes the outputs.
+	h.client.setPublishErr(nil)
+	h.client.handler.OnConnected()
+	h.expect(boilerOn, lightOff)
+}
+
+func TestDryRunNeverSaves(t *testing.T) {
+	h := run(t, options{dryRun: true, saveAtStart: true})
+	h.expect(boilerOff, lightOff) // the adapter, not the service, drops them
+	h.client.deliver("t/valve", `{"state":"heat"}`, false)
+	h.expect(boilerOn)
+	if err := h.stop(); err != nil {
+		t.Fatal(err)
+	}
+	if n := h.store.count(); n != 0 {
+		t.Errorf("saves = %d, want 0", n)
+	}
+}
+
+func changeLines(logs string) []string {
+	var out []string
+	for _, l := range strings.Split(logs, "\n") {
+		if strings.Contains(l, "output changed") {
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
+func TestDryRunLogsTheSameChangeTraces(t *testing.T) {
+	var lines [2][]string
+	for i, dry := range []bool{false, true} {
+		h := run(t, options{dryRun: dry})
+		h.expect(boilerOff, lightOff)
+		h.client.deliver("t/valve", `{"state":"heat"}`, false)
+		h.expect(boilerOn)
+		if err := h.stop(); err != nil {
+			t.Fatal(err)
+		}
+		lines[i] = changeLines(h.logs.String())
+	}
+	if len(lines[0]) != 3 || !slices.Equal(lines[0], lines[1]) {
+		t.Errorf("change logs differ:\n%q\n%q", lines[0], lines[1])
+	}
+	if !strings.Contains(lines[0][2], "demand") || !strings.Contains(lines[0][2], "decides") {
+		t.Errorf("no trace in %q", lines[0][2])
+	}
+}
+
+func TestRetainedMessagesUpdateInputsButFireNoLatchEvent(t *testing.T) {
+	h := run(t, options{})
+	h.expect(boilerOff, lightOff)
+	h.client.deliver("t/switch", `{"action":"single"}`, true)  // ignored by the latch
+	h.client.deliver("t/valve", `{"state":"heat"}`, true)      // still updates the input
+	h.client.deliver("t/switch", `{"action":"single"}`, false) // first real press: off to on
+	h.expect(boilerOn, lightOn)
+}
+
+func TestSignalSavesDisconnectsAndPublishesNothing(t *testing.T) {
+	h := run(t, options{})
+	h.expect(boilerOff, lightOff)
+	before := h.store.count()
+	if err := h.stop(); err != nil {
+		t.Fatal(err)
+	}
+	if h.store.count() != before+1 {
+		t.Errorf("saves = %d, want %d", h.store.count(), before+1)
+	}
+	h.client.mu.Lock()
+	disconnected := h.client.disconnected
+	h.client.mu.Unlock()
+	if disconnected != 1 {
+		t.Errorf("Disconnect called %d times", disconnected)
+	}
+	if len(h.client.published) != 0 {
+		t.Error("something was published on stop")
+	}
+}
+
+func TestConnectFailureIsAnError(t *testing.T) {
+	h := run(t, options{connectErr: errors.New("refused")})
+	h.gone = true
+	var err error
+	select {
+	case err = <-h.done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Run did not return")
+	}
+	if err == nil || !strings.Contains(err.Error(), "refused") {
+		t.Fatalf("Run = %v", err)
+	}
+	if h.store.count() != 0 || len(h.client.published) != 0 {
+		t.Error("a failed start saved or published")
+	}
+}
+
+func TestSubscribeFailureEndsTheLoop(t *testing.T) {
+	h := run(t, options{})
+	h.expect(boilerOff, lightOff)
+	h.client.h().OnFatal(errors.New("subscribe: denied"))
+	h.gone = true
+	select {
+	case err := <-h.done:
+		if err == nil || !strings.Contains(err.Error(), "denied") {
+			t.Fatalf("Run = %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Run did not return")
+	}
+}
+
+func TestSaveAtStartHappensBeforeConnecting(t *testing.T) {
+	h := run(t, options{saveAtStart: true})
+	h.expect(boilerOff, lightOff)
+	h.client.mu.Lock()
+	n := h.client.savesAtConnect
+	h.client.mu.Unlock()
+	if n != 1 {
+		t.Errorf("saves before connecting = %d, want 1", n)
+	}
+}
+
+// blockingClient never finishes connecting until released.
+type blockingClient struct {
+	fakeClient
+	release chan struct{}
+}
+
+func (b *blockingClient) Connect(topics []string, h mqtt.Handler) error {
+	<-b.release
+	return errors.New("released")
+}
+
+func TestSignalDuringConnectStopsCleanly(t *testing.T) {
+	compiled := compile(t)
+	state, _ := engine.Restore(compiled, engine.Snapshot{})
+	st := &fakeStore{}
+	client := &blockingClient{fakeClient: fakeClient{published: make(chan pub, 1), store: st}, release: make(chan struct{})}
+	defer close(client.release)
+	svc := service.New(service.Config{Compiled: compiled, State: state, Store: st, Client: client, Clock: clock.NewForged(start)})
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- svc.Run(ctx) }()
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("Run = %v, want nil", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Run did not return while connecting")
+	}
+	client.mu.Lock()
+	defer client.mu.Unlock()
+	if client.disconnected != 1 {
+		t.Errorf("Disconnect called %d times", client.disconnected)
+	}
+}
