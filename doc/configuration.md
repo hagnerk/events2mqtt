@@ -140,3 +140,9 @@ An input that has never received a valid message is `nil` (see `expressions.md`)
 ## Behavior tests
 
 The behavior of the engine is tested with YAML fixtures under `code/internal/scenario/testdata/`, replayed by `go test ./internal/scenario` under a simulated clock. They are never part of a rule configuration. A fixture holds `settings`, `config` and `scenarios`. A scenario has `name`, optional `skip` (a reason; the scenario is reported as skipped), `at`, `given`, `events`, `expect` and `then`. A `then` step has `at`, `set` (input values sent as messages), `events` and `expect`.
+
+## Persisted state
+
+The state lives in `EVENTS2MQTT_STATE_FILE`, a JSON file with a `version` field. The file format and its atomic writer are in place; `run` will be the only command that writes it, once it is implemented. The file holds the value and `changed_at` of every input that was seen, every latch that changed and every output that was commanded (the commanded state for an output) and every `since()` instant as `{name, value, at}`. Instants are RFC 3339 with the offset of the effective time zone. A never-seen input is absent. The writer replaces the file atomically (temporary file, fsync, rename), so `status` and `explain` never read a half-written file; they never write it.
+
+At load, an entry that no longer matches the rules (unknown name, undeclared latch value, changed input type) is dropped with one warning and the rest is kept. An unreadable file or an unknown version gives a warning and an empty start. A restored value has no age limit.

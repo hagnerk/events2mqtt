@@ -9,10 +9,12 @@ import (
 	"os"
 	"strings"
 
+	"github.com/hagnerk/events2mqtt/code/internal/clock"
 	"github.com/hagnerk/events2mqtt/code/internal/config"
 	"github.com/hagnerk/events2mqtt/code/internal/engine"
 	"github.com/hagnerk/events2mqtt/code/internal/logger"
 	"github.com/hagnerk/events2mqtt/code/internal/rules"
+	"github.com/hagnerk/events2mqtt/code/internal/store"
 )
 
 // Version is set at build time with -ldflags "-X main.Version=...".
@@ -42,6 +44,7 @@ type invocation struct {
 	stdout   io.Writer
 	stderr   io.Writer
 	log      *slog.Logger
+	clock    clock.Clock
 }
 
 var commands = map[string]command{
@@ -67,13 +70,13 @@ var commands = map[string]command{
 		parse: func(args []string) (config.Needs, string, error) {
 			return config.Needs{ConfigPath: true, StateFile: true}, "", arity(args, 0, 0)
 		},
-		exec: notImplemented,
+		exec: execStatus,
 	},
 	"explain": {
 		parse: func(args []string) (config.Needs, string, error) {
 			return config.Needs{ConfigPath: true, StateFile: true}, "", arity(args, 1, 1)
 		},
-		exec: notImplemented,
+		exec: execExplain,
 	},
 }
 
@@ -81,9 +84,14 @@ func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr, config.OSLookup()))
 }
 
-// run executes the command line args (without the program name) and returns
-// the exit code. Logs and errors go to stderr, command output to stdout.
+// run executes the command line args with the real clock.
 func run(args []string, stdout, stderr io.Writer, lookup config.Lookup, opts ...config.Option) int {
+	return runWith(clock.Real(), args, stdout, stderr, lookup, opts...)
+}
+
+// runWith executes the command line args (without the program name) and returns
+// the exit code. Logs and errors go to stderr, command output to stdout.
+func runWith(clk clock.Clock, args []string, stdout, stderr io.Writer, lookup config.Lookup, opts ...config.Option) int {
 	if len(args) == 0 {
 		printUsage(stdout)
 		return exitOK
@@ -126,6 +134,7 @@ func run(args []string, stdout, stderr io.Writer, lookup config.Lookup, opts ...
 		stdout:   stdout,
 		stderr:   stderr,
 		log:      log,
+		clock:    clk,
 	})
 }
 
@@ -183,16 +192,70 @@ Exit codes: 0 success, 1 validation or runtime error, 2 usage error.
 // execCheck validates the rule configuration. A valid one prints a summary on
 // stdout; every problem of an invalid one goes to stderr, one per line.
 func execCheck(inv invocation) int {
-	var coordinates *engine.Coordinates
-	if c := inv.settings.Coordinates; c != nil {
-		coordinates = &engine.Coordinates{Latitude: c.Latitude, Longitude: c.Longitude}
-	}
-	compiled, err := rules.Load(inv.settings.ConfigPath, inv.settings.Zone, coordinates)
+	compiled, err := loadRules(inv)
 	if err != nil {
 		fmt.Fprintln(inv.stderr, err)
 		return exitError
 	}
 	fmt.Fprintf(inv.stdout, "configuration OK: %d inputs, %d derived states, %d latches, %d outputs\n",
 		len(compiled.Inputs()), len(compiled.Derived()), len(compiled.Latches()), len(compiled.Outputs()))
+	return exitOK
+}
+
+// loadRules compiles the rule configuration with the effective settings.
+func loadRules(inv invocation) (*engine.Compiled, error) {
+	var coordinates *engine.Coordinates
+	if c := inv.settings.Coordinates; c != nil {
+		coordinates = &engine.Coordinates{Latitude: c.Latitude, Longitude: c.Longitude}
+	}
+	return rules.Load(inv.settings.ConfigPath, inv.settings.Zone, coordinates)
+}
+
+// newView prepares status and explain: it loads the rules and opens the state
+// file read-only. On failure it prints the error and returns false.
+func newView(inv invocation) (view, bool) {
+	compiled, err := loadRules(inv)
+	if err != nil {
+		fmt.Fprintln(inv.stderr, err)
+		return view{}, false
+	}
+	return view{
+		compiled: compiled,
+		store:    store.New(inv.settings.StateFile, inv.settings.Zone),
+		clock:    inv.clock,
+		zone:     inv.settings.Zone,
+		zoneName: inv.settings.ZoneName,
+	}, true
+}
+
+// logWarnings reports the warnings of a restore on stderr.
+func logWarnings(inv invocation, warns []engine.Warning) {
+	for _, w := range warns {
+		inv.log.Warn(w.Message, "item", w.Item)
+	}
+}
+
+// execStatus shows the whole network from the state file (CAP-14).
+func execStatus(inv invocation) int {
+	v, ok := newView(inv)
+	if !ok {
+		return exitError
+	}
+	logWarnings(inv, v.status(inv.stdout))
+	return exitOK
+}
+
+// execExplain shows how each policy of one output evaluates (CAP-8).
+func execExplain(inv invocation) int {
+	v, ok := newView(inv)
+	if !ok {
+		return exitError
+	}
+	warns, err := v.explain(inv.stdout, inv.args[0])
+	if err != nil {
+		fmt.Fprintf(inv.stderr, "events2mqtt explain: %v\n", err)
+		return exitError
+	}
+	logWarnings(inv, warns)
 	return exitOK
 }

@@ -165,34 +165,16 @@ func TestSettingsErrors(t *testing.T) {
 	}
 }
 
-func TestNotImplemented(t *testing.T) {
-	tests := []struct {
-		name string
-		env  map[string]string
-		args []string
-	}{
-		{"run", fullEnv(), []string{"run"}},
-		{"status", fullEnv(), []string{"status"}},
-		{"explain", fullEnv(), []string{"explain", "boiler"}},
-		// MQTT settings are read by run only.
-		{"status ignores broker settings", map[string]string{
-			config.EnvTimezone: "Europe/Paris", config.EnvConfig: "c", config.EnvStateFile: "s",
-			config.EnvMQTTPort: "abc", config.EnvDryRun: "maybe",
-		}, []string{"status"}},
+func TestRunNotImplemented(t *testing.T) {
+	r := invoke(t, fullEnv(), "run")
+	if r.code != exitError {
+		t.Errorf("exit code = %d, want 1", r.code)
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			r := invoke(t, tt.env, tt.args...)
-			if r.code != exitError {
-				t.Errorf("exit code = %d, want 1", r.code)
-			}
-			if !strings.Contains(r.stderr, "not implemented yet") || !strings.Contains(r.stderr, "component=main") {
-				t.Errorf("stderr = %q", r.stderr)
-			}
-			if r.stdout != "" {
-				t.Errorf("stdout = %q, want empty", r.stdout)
-			}
-		})
+	if !strings.Contains(r.stderr, "not implemented yet") || !strings.Contains(r.stderr, "component=main") {
+		t.Errorf("stderr = %q", r.stderr)
+	}
+	if r.stdout != "" {
+		t.Errorf("stdout = %q, want empty", r.stdout)
 	}
 }
 

@@ -60,7 +60,12 @@ type Result struct {
 	Traces []Trace
 	// Derived holds the value of every derived state; nil if it could not be
 	// evaluated.
-	Derived  map[string]any
+	Derived map[string]any
+	// Latches holds the value of every latch after expiry and after the
+	// message of this Step, with its changed_at (zero if it never changed).
+	// Under Inspect it is what a Step would see, although the returned state
+	// stays untouched.
+	Latches  map[string]Entry
 	Warnings []Warning
 }
 
@@ -74,6 +79,7 @@ func Step(c *Compiled, state State, now time.Time, trigger Trigger) (State, Resu
 	res := Result{
 		Desired: map[string]string{},
 		Derived: map[string]any{},
+		Latches: map[string]Entry{},
 	}
 	warn := func(item, format string, args ...any) {
 		res.Warnings = append(res.Warnings, Warning{Item: item, Message: fmt.Sprintf(format, args...)})
@@ -106,6 +112,7 @@ func Step(c *Compiled, state State, now time.Time, trigger Trigger) (State, Resu
 	}
 
 	for _, l := range c.latches {
+		res.Latches[l.Name] = Entry{Value: latchValue(work, l), ChangedAt: work.latches[l.Name].ChangedAt}
 		if e := work.latches[l.Name]; l.ResetAfter > 0 && !e.ChangedAt.IsZero() && latchValue(work, l) != l.Initial {
 			ctx.report(e.ChangedAt.Add(l.ResetAfter))
 		}

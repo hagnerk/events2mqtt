@@ -1,0 +1,50 @@
+{
+  "version": 1,
+  "inputs": {
+    "boiler_relay_s": {
+      "value": "ON",
+      "changed_at": "2026-10-18T22:01:00+02:00"
+    },
+    "outdoor_temp": {
+      "value": 4.5,
+      "changed_at": "2026-10-18T20:01:00+02:00"
+    },
+    "pir_kitchen": {
+      "value": false,
+      "changed_at": "2026-10-18T22:01:00+02:00"
+    },
+    "trv_living": {
+      "value": "heat",
+      "changed_at": "2026-10-18T21:01:00+02:00"
+    }
+  },
+  "latches": {
+    "kitchen_level": {
+      "value": "high",
+      "changed_at": "2026-10-18T22:00:00+02:00"
+    }
+  },
+  "outputs": {
+    "boiler": {
+      "value": "OFF",
+      "changed_at": "2026-10-18T22:01:00.123+02:00"
+    }
+  },
+  "since": [
+    {
+      "name": "kitchen_level",
+      "value": "off",
+      "at": "2026-10-18T22:00:00+02:00"
+    },
+    {
+      "name": "pir_kitchen",
+      "value": true,
+      "at": "2026-10-18T22:01:00+02:00"
+    },
+    {
+      "name": "trv_living",
+      "value": "heat",
+      "at": "2026-10-18T21:01:00+02:00"
+    }
+  ]
+}

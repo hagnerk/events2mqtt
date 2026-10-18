@@ -2,7 +2,7 @@
 
 ## Usage
 
-> `help` and `check` are functional. The other commands already validate their arguments and settings, then stop with "not implemented yet".
+> `help`, `check`, `status` and `explain` are functional. `run` already validates its arguments and settings, then stops with "not implemented yet".
 
 ### Commands
 
@@ -37,6 +37,45 @@ events2mqtt <command> [argument]
   ```
 
   A path that cannot be read is reported the same way, without a line number.
+
+### `status` and `explain`
+
+Both read the rule configuration and the state file (`EVENTS2MQTT_STATE_FILE`) of the running service, without contacting it. They never write: a missing state file is a first start, so everything shows its initial state, and an unreadable file or an entry that no longer matches the rules gives a warning on stderr and is ignored. A latch whose `reset_after` has elapsed shows its value after the expiry. Both start with the effective time zone and the instant of the evaluation.
+
+`events2mqtt status` lists every input, latch and output with its value and the instant it last changed, then every derived state:
+
+```
+time zone: Europe/Paris
+as of: 2026-10-18T12:00:00+02:00
+
+inputs
+  pir_kitchen = false (changed 2026-10-18T11:59:00+02:00)
+  trv_office = nil (never seen)
+
+latches
+  kitchen_level = high (changed 2026-10-18T11:30:00+02:00)
+
+derived states
+  heat_demand = true
+
+outputs
+  boiler = ON (changed 2026-10-18T11:59:00+02:00)
+```
+
+`nil` is an input that never reported. An output that was never commanded shows `none (never commanded)`.
+
+`events2mqtt explain <output>` shows how each policy of one output evaluates; `current` is the commanded state, `<- decides` marks the deciding policy and a decision held back by `min_on` or `min_off` adds `held until <instant>`:
+
+```
+time zone: Europe/Paris
+as of: 2026-10-18T12:00:00+02:00
+boiler = OFF (current: OFF)
+  [1] frost-protection  frost_risk          -> FALSE
+  [2] night-cutoff      cutoff_window       -> TRUE   <- decides
+  [3] empty-home        not home_presence   -> FALSE  (ignored)
+```
+
+An unknown output exits with `1` and lists the declared ones.
 
 Logs and errors are written to stderr, command output to stdout. Log record timestamps are in UTC.
 
