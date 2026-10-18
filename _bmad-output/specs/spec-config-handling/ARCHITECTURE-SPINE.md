@@ -171,13 +171,21 @@ flowchart TD
 
 ### AD-9 — Persisted state
 
-- **Binds:** CAP-11, `internal/store`, `internal/service`, `internal/engine`
-- **Prevents:** a half-written file read by `status` or `explain`, writes from several places, divergent pruning, and two shapes for one file.
+- **Binds:** CAP-11, `internal/store`, `internal/service`, `internal/engine`, `internal/scenario`
+- **Prevents:** a half-written file read by `status` or `explain`, writes from several places, divergent pruning, two shapes for one file, and `engine` importing `store`.
 - **Rule:**
   - **File and interface:** one JSON file at `EVENTS2MQTT_STATE_FILE`, behind a `Store` interface with load and save.
-  - **Schema:** `internal/store` owns a versioned DTO, covered by a golden-file test; `engine.State` has no JSON tags. The file holds a `version` field plus, for every input, latch and output, its value (the commanded state for outputs) and `changed_at`. It also holds every `since()` (name, value) instant.
+  - **Boundary:** `engine.Snapshot` is the only shape that crosses between `engine` and its callers for persisted state. It has no JSON tags and is keyed by name:
+    - `Inputs`, `Latches` and `Outputs` map each name to an `Entry{Value any, ChangedAt time.Time}`. A value is a `bool`, a finite `float64` or a `string`, never `nil`; an output's value is its commanded state. Callers convert every number to `float64` before building a `Snapshot`; any other numeric type reaching `Restore` is a bug, not a pruned entry.
+    - `Since` maps a `SinceKey{Name string, Value any}` to its instant, where `Value` is only a `bool` or a `string`.
+    - **Never-seen items:** `Export` omits an item whose value is `nil`. An absent entry restores as `nil` with no warning.
+    - **Not persisted:** every `State` field outside `Snapshot`, such as the AD-8 instant of an output's last publication, restores as its zero value. The round-trip test asserts `Export(Restore(c, s))` equals `s`.
+    - **Instants:** `Export` strips the monotonic reading (`Round(0)`), and `Restore` converts every instant to the configured zone (`In(zone)`). Instants are compared only with `Equal`, `Before`, `After` and `Sub`, never with `==` or as map keys.
+    
+    `engine.Export(State) Snapshot` produces it, and `engine.Restore` consumes it.
+  - **Schema:** `internal/store` owns a versioned DTO, covered by a golden-file test, and maps it to and from `engine.Snapshot`; `engine.State` has no JSON tags. The file holds a `version` field plus, for every input, latch and output, its value (the commanded state for outputs) and `changed_at`. It also holds every `since()` instant as an array of `{name, value, at}` entries, where `value` stays a JSON boolean or string; `Restore` drops a pair whose value type does not match the item. Instants are written in RFC 3339 with the configured zone's offset.
   - **Writes:** only `run` writes, from the loop, when `Result.StateChanged` is true, through temp file + fsync + atomic rename. Dry-run, `check`, `status` and `explain` never write.
-  - **Restore:** `engine.Restore(compiled, dto) (State, []Warning)` is the only validator and pruner, used by `run`, `status`, `explain` and the scenario runner. It drops each entry that no longer matches (unknown name, undeclared latch value, changed input type) with one warning each, and `run` saves right after restoring if anything was dropped. An unreadable or unknown-version file gives a warning and an empty start. Restored values have no age limit, and a latch whose `reset_after` elapsed during downtime expires on the first `Step` (AD-3).
+  - **Restore:** `engine.Restore(compiled, Snapshot) (State, []Warning)` is the only validator and pruner, used by `run`, `status`, `explain` and the scenario runner, which builds its `Snapshot` from `given`. `store` alone handles the `version` field and an unreadable file. It drops each entry that no longer matches (unknown name, undeclared latch value, changed input type) with one warning each, and `run` saves right after restoring if anything was dropped. An unreadable or unknown-version file gives a warning and an empty start. Restored values have no age limit, and a latch whose `reset_after` elapsed during downtime expires on the first `Step` (AD-3).
 
 ### AD-10 — Startup, reconnection and shutdown
 
@@ -233,7 +241,7 @@ flowchart TD
     - `config`, either a path relative to the fixture or an inline mapping;
     - `scenarios`, with the fields `name`, `at`, `given`, `events`, `expect` and `then`.
   - **Runner:** `go test` replays the fixtures through `internal/scenario`, which the binary never imports.
-    - `given` is seeded through `engine.Restore`. It may also seed a derived state's `since()` tracking with `{value, since}`.
+    - `given` becomes an `engine.Snapshot` passed to `engine.Restore`. Fixture timestamps without an offset are local times in the fixture's `timezone`, and fixture numbers are converted to `float64`. A plain value sets the item with `ChangedAt` at `at`. `{value, since}` means the item has held `value` since that instant: it sets `ChangedAt` (inputs and latches) and the `Since` entry of every other value tracked for that item, which is how a derived state's `since()` tracking is seeded.
     - A `Reconnect` Step runs at `at`.
     - Each `then` step first advances the forged clock deadline by deadline, running a `Deadline` Step at each. It then turns `set` into synthetic messages on each input's topic and field, and plays `events` in order, each as a `Message` Step.
     - `expect` compares the commanded state after the last Step.
@@ -272,7 +280,7 @@ flowchart TD
   - **Publishing:** a publish never blocks the loop; it uses `WaitTimeout`.
   - **Incoming messages:** the adapter forwards each message unchanged as (topic, payload, retained); the engine decodes the JSON. `field` is a top-level key.
   - **Retained messages:** they update inputs but never fire latch events.
-  - **Mismatches:** for an input, a missing field, a wrong type or an undeclared value logs a warning and the last value is kept. A message that matches no latch event is ignored silently, and `equals` compares a JSON string.
+  - **Mismatches:** for an input, a missing field, a wrong type, a non-finite number or an undeclared value logs a warning and the last value is kept. A message that matches no latch event is ignored silently, and `equals` compares a JSON string.
 
 ### AD-18 — Operations envelope
 
