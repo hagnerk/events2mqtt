@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	_ "time/tzdata"
 
 	"github.com/hagnerk/events2mqtt/code/internal/engine"
 )
@@ -663,5 +664,65 @@ func TestDerivedOrderThroughVariadicAny(t *testing.T) {
 	}
 	if d := c.Derived(); d[0].Name != "a" || d[1].Name != "b" {
 		t.Errorf("order = %s, %s; want a, b", d[0].Name, d[1].Name)
+	}
+}
+
+func loadIn(t *testing.T, zone string, content string) []string {
+	t.Helper()
+	z, err := time.LoadLocation(zone)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	p := write(t, dir, "f.yaml", content)
+	_, err = Load(p, z, nil)
+	if err == nil {
+		return nil
+	}
+	var errs Errors
+	if !errors.As(err, &errs) {
+		t.Fatalf("error is %T", err)
+	}
+	var lines []string
+	for _, e := range errs {
+		lines = append(lines, strings.ReplaceAll(e.Error(), dir+string(filepath.Separator), ""))
+	}
+	return lines
+}
+
+func dstConfig(bounds string) string {
+	return "derived:\n  night: time_between(" + bounds + ")\noutputs:\n  o:\n    topic: t/o/set\n    default: OFF\n    policies:\n      - {name: p, when: night, state: ON}\n"
+}
+
+func TestDSTBoundsRefused(t *testing.T) {
+	got := loadIn(t, "Europe/Paris", dstConfig(`"02:30", "06:00"`))
+	wantContains(t, got, `f.yaml:2: derived "night": time_between() bound "02:30" falls in a daylight saving time transition hour of Europe/Paris`, "02:00 to 03:00 does not exist")
+	if len(got) != 1 {
+		t.Errorf("errors: %v", got)
+	}
+	// The end bound is checked too, and each bad bound once.
+	got = loadIn(t, "Europe/Paris", dstConfig(`"23:00", "02:15"`))
+	wantContains(t, got, `bound "02:15"`)
+}
+
+func TestDSTRepeatedHourRefused(t *testing.T) {
+	got := loadIn(t, "Australia/Lord_Howe", dstConfig(`"01:45", "06:00"`))
+	wantContains(t, got, `bound "01:45"`, "01:30 to 02:00 occurs twice")
+}
+
+func TestDSTBoundsAccepted(t *testing.T) {
+	for _, bounds := range []string{`"03:00", "06:00"`, `"23:00", "06:00"`, `"22:00", "01:00"`} {
+		if got := loadIn(t, "Europe/Paris", dstConfig(bounds)); got != nil {
+			t.Errorf("%s: %v", bounds, got)
+		}
+	}
+	if got := loadIn(t, "UTC", dstConfig(`"02:30", "06:00"`)); got != nil {
+		t.Errorf("UTC: %v", got)
+	}
+	// A nil zone skips the check.
+	dir := t.TempDir()
+	p := write(t, dir, "f.yaml", dstConfig(`"02:30", "06:00"`))
+	if _, err := Load(p, nil, nil); err != nil {
+		t.Errorf("nil zone: %v", err)
 	}
 }

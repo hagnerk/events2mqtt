@@ -620,3 +620,166 @@ func TestLatchPurity(t *testing.T) {
 		}
 	}
 }
+
+const holdConfig = `inputs:
+  want: {topic: t/w, field: on, type: bool}
+  relay: {topic: t/r, field: state, type: string, values: [ON, OFF]}
+latches:
+  lvl:
+    values: [off, on]
+    initial: off
+    reset_after: 3h
+    events:
+      press: {topic: t/btn, field: action, equals: single}
+    transitions:
+      - {on: press, from: [off], to: "on"}
+outputs:
+  lamp:
+    topic: t/lamp/set
+    default: OFF
+    min_on: 5m
+    min_off: 10m
+    observed: relay
+    policies:
+      - {name: wanted, when: want, state: ON}
+  plain:
+    topic: t/plain/set
+    default: OFF
+    policies:
+      - {name: wanted, when: want, state: ON}
+`
+
+var h0 = time.Date(2026, 11, 2, 15, 0, 0, 0, zone)
+
+func TestHoldMinOn(t *testing.T) {
+	c := loadCfg(t, holdConfig, nil)
+	s, _ := engine.Restore(c, engine.Snapshot{Outputs: map[string]engine.Entry{
+		"lamp": {Value: "ON", ChangedAt: h0}, "plain": {Value: "ON", ChangedAt: h0}}})
+	at := h0.Add(2 * time.Minute)
+	s, res := engine.Step(c, s, at, msg("t/w", `{"on":false}`))
+	if res.Desired["lamp"] != "ON" || res.Desired["plain"] != "OFF" {
+		t.Errorf("desired %v", res.Desired)
+	}
+	if len(res.Publications) != 1 || res.Publications[0].Output != "plain" {
+		t.Errorf("publications %+v", res.Publications)
+	}
+	if want := h0.Add(5 * time.Minute); !res.Deadline.Equal(want) {
+		t.Errorf("deadline %v, want %v", res.Deadline, want)
+	}
+	tr := res.Traces[0]
+	if !tr.HeldUntil.Equal(h0.Add(5*time.Minute)) || tr.Desired != "ON" {
+		t.Errorf("trace %+v", tr)
+	}
+	// The default decided: a last line carries the marker.
+	got := engine.FormatTrace(tr)
+	if !strings.HasSuffix(got, "\n  default -> OFF  held until 2026-11-02T15:05:00+01:00") {
+		t.Errorf("trace:\n%s", got)
+	}
+	// Exact end of the hold: released, changed_at moves.
+	s, res = engine.Step(c, s, h0.Add(5*time.Minute), engine.Deadline{})
+	if res.Desired["lamp"] != "OFF" || len(res.Publications) != 1 || res.Publications[0].Output != "lamp" {
+		t.Errorf("release: %+v", res)
+	}
+	if e := engine.Export(s).Outputs["lamp"]; e.Value != "OFF" || !e.ChangedAt.Equal(h0.Add(5*time.Minute)) {
+		t.Errorf("entry %+v", e)
+	}
+	// Now OFF with min_off 10m: a request to turn ON is held until 15:15.
+	_, res = engine.Step(c, s, h0.Add(6*time.Minute), msg("t/w", `{"on":true}`))
+	if res.Desired["lamp"] != "OFF" || !res.Deadline.Equal(h0.Add(15*time.Minute)) {
+		t.Errorf("hold off: %v %v", res.Desired, res.Deadline)
+	}
+	got = engine.FormatTrace(res.Traces[0])
+	if !strings.Contains(got, "<- decides  held until 2026-11-02T15:15:00+01:00") {
+		t.Errorf("trace:\n%s", got)
+	}
+}
+
+func TestHoldNeverOnFirstCommand(t *testing.T) {
+	c := loadCfg(t, holdConfig, nil)
+	_, res := engine.Step(c, fresh(t, c), h0, engine.Reconnect{})
+	if res.Desired["lamp"] != "OFF" || len(res.Publications) != 2 || !res.Traces[0].HeldUntil.IsZero() {
+		t.Errorf("first step: %+v", res)
+	}
+}
+
+func TestHoldObservedAndReconnect(t *testing.T) {
+	c := loadCfg(t, holdConfig, nil)
+	s, _ := engine.Restore(c, engine.Snapshot{
+		Inputs:  map[string]engine.Entry{"want": {Value: false, ChangedAt: h0}, "relay": {Value: "ON", ChangedAt: h0}},
+		Outputs: map[string]engine.Entry{"lamp": {Value: "ON", ChangedAt: h0}, "plain": {Value: "OFF", ChangedAt: h0}}})
+	at := h0.Add(time.Minute)
+	// The device reports OFF during the hold: the command is sent again.
+	s2, res := engine.Step(c, s, at, msg("t/r", `{"state":"OFF"}`))
+	if len(res.Publications) != 1 || res.Publications[0].Reason != "observed" || res.Publications[0].State != "ON" {
+		t.Errorf("observed: %+v", res.Publications)
+	}
+	if e := engine.Export(s2).Outputs["lamp"]; !e.ChangedAt.Equal(h0) {
+		t.Errorf("changed_at moved: %v", e.ChangedAt)
+	}
+	// Reconnect during the hold publishes the commanded state.
+	_, res = engine.Step(c, s, at, engine.Reconnect{})
+	var lamp *engine.Publication
+	for i := range res.Publications {
+		if res.Publications[i].Output == "lamp" {
+			lamp = &res.Publications[i]
+		}
+	}
+	if lamp == nil || lamp.State != "ON" || lamp.Reason != "reconnect" {
+		t.Errorf("reconnect: %+v", res.Publications)
+	}
+}
+
+func TestLatchResetDeadlineAndInspect(t *testing.T) {
+	c := loadCfg(t, holdConfig, nil)
+	s, _ := engine.Restore(c, engine.Snapshot{Latches: map[string]engine.Entry{"lvl": {Value: "on", ChangedAt: h0.Add(-3 * time.Hour)}}})
+	// Expired at the start of the Step, so nothing to report from the latch.
+	_, res := engine.Step(c, s, h0, engine.Inspect{})
+	if !res.Deadline.IsZero() {
+		t.Errorf("expired latch reported %v", res.Deadline)
+	}
+	s, _ = engine.Restore(c, engine.Snapshot{Latches: map[string]engine.Entry{"lvl": {Value: "on", ChangedAt: h0.Add(-2 * time.Hour)}}})
+	before := engine.Export(s)
+	s2, res := engine.Step(c, s, h0, engine.Inspect{})
+	if want := h0.Add(time.Hour); !res.Deadline.Equal(want) {
+		t.Errorf("deadline %v, want %v", res.Deadline, want)
+	}
+	if !reflect.DeepEqual(engine.Export(s2), before) {
+		t.Error("Inspect changed the state")
+	}
+	// The Deadline Step returns the latch to initial at the logical instant.
+	s3, _ := engine.Step(c, s, h0.Add(time.Hour), engine.Deadline{})
+	if e := engine.Export(s3).Latches["lvl"]; e.Value != "off" || !e.ChangedAt.Equal(h0.Add(time.Hour)) {
+		t.Errorf("latch %+v", e)
+	}
+	// A press restarts the clock from its final state.
+	s4, _ := engine.Restore(c, engine.Snapshot{})
+	_, res = engine.Step(c, s4, h0, msg("t/btn", `{"action":"single"}`))
+	if want := h0.Add(3 * time.Hour); !res.Deadline.Equal(want) {
+		t.Errorf("after press: %v, want %v", res.Deadline, want)
+	}
+}
+
+func TestDeadlineFromTimeFunctionsInPolicies(t *testing.T) {
+	c := loadCfg(t, `inputs:
+  pir: {topic: t/p, field: occ, type: bool}
+outputs:
+  lamp:
+    topic: t/l/set
+    default: OFF
+    policies:
+      - {name: recent, when: 'since(pir, true) < duration("3m")', state: ON}
+`, nil)
+	at := time.Date(2026, 11, 2, 22, 1, 0, 0, zone)
+	s, _ := engine.Restore(c, engine.Snapshot{
+		Inputs: map[string]engine.Entry{"pir": {Value: false, ChangedAt: at}},
+		Since:  map[engine.SinceKey]time.Time{{Name: "pir", Value: true}: at},
+	})
+	s, res := engine.Step(c, s, at, engine.Deadline{})
+	if res.Desired["lamp"] != "ON" || !res.Deadline.Equal(at.Add(3*time.Minute)) {
+		t.Errorf("%v %v", res.Desired, res.Deadline)
+	}
+	_, res = engine.Step(c, s, at.Add(3*time.Minute), engine.Deadline{})
+	if res.Desired["lamp"] != "OFF" || !res.Deadline.IsZero() {
+		t.Errorf("%v %v", res.Desired, res.Deadline)
+	}
+}

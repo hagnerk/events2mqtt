@@ -21,6 +21,8 @@ Derived states, latch `when` conditions and output policy `when` conditions are 
 
 `time_between` and `sun_below_horizon` read the time zone resolved from `EVENTS2MQTT_TIMEZONE` (see the README).
 
+The time functions and the comparisons of `since(...)` also tell the engine when their result will change, so the rules are evaluated again at that instant without waiting for a message (see "Time deadlines" in configuration.md). `since(x, true) < duration("3m")` flips three minutes after `x` stopped being true; `<=` and `>` flip one nanosecond later. `time_between` flips at its bounds, in the zone, and `sun_below_horizon` at the next sunrise or sunset.
+
 ### `since(name, value)`
 
 - `name` is the bare name of an input, derived state or latch; it cannot be an expression.
@@ -52,4 +54,4 @@ Each of these is reported with its position in the expression:
 - `duration`, `time_between` or `sun_below_horizon` with an argument that is not a valid literal;
 - `since` outside the forms above.
 
-Whether `sun_below_horizon` has coordinates, whether a derived state is part of a cycle, and `time_between` bounds that fall in a daylight saving time transition hour are checked when the whole configuration is loaded.
+Whether `sun_below_horizon` has coordinates, whether a derived state is part of a cycle, and `time_between` bounds that fall in a daylight saving time transition hour (for example `"02:30"` in Europe/Paris, a bound at `"03:00"` is fine) are checked when the whole configuration is loaded.

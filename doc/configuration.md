@@ -97,7 +97,25 @@ outputs:
 
 A policy `when` reads inputs, latches and derived states, never `state_age`.
 
+`min_on` and `min_off` hold a change of the commanded state. While the output is commanded `ON`, a decision to turn it `OFF` is held until `min_on` has elapsed since the output last changed (`changed_at`); `min_off` does the same for a change to `ON`. An output that was never commanded is not held, and a hold ends exactly at `changed_at + min`. `explain` marks a held decision with `held until <instant>` (RFC 3339, in the effective time zone), and the engine wakes up at that instant to release it. A re-send triggered by `observed` and the publication on reconnection are not changes, so a hold never delays them.
+
 A configuration that defines nothing (no item in any file) is refused. `ON` and `OFF` are case-sensitive.
+
+## Time deadlines
+
+The engine wakes up on its own at the next instant the result of a rule may change, with no polling. Each of these reports its next change:
+
+- `since(name, value)` compared with a duration, at the instant the comparison flips;
+- `time_between`, at the next occurrence of either bound in the time zone;
+- `sun_below_horizon`, at the next sunrise or sunset (shifted by the offset); in a polar day or night with none within a year, it reports nothing;
+- a latch whose `reset_after` is running, at the instant it expires;
+- an output held by `min_on`/`min_off`, at the end of the hold.
+
+The engine wakes up at the earliest of them. A deadline may come early, never late. Time functions inside a latch transition `when` report nothing: a latch condition is evaluated only when a message arrives. After a wake-up the rules are evaluated like after a message.
+
+## Daylight saving time
+
+Durations (`since`, `reset_after`, `min_on`, `min_off`) count on absolute time. The wall-clock bounds of `time_between` do not: a bound whose time of day falls in the hour skipped in spring (02:00 to 03:00 in Europe/Paris) or repeated in autumn is refused at load, as `file:line: item path: message`, naming the bound, the zone and the transition. A bound at the end of that hour (03:00 in Europe/Paris) is accepted. The transitions are looked up for the years 2025 to 2050. With the UTC zone nothing is refused.
 
 ## Coordinates
 
@@ -110,13 +128,14 @@ The engine evaluates the rules on every input message, time deadline and (re)con
 1. Latches whose `reset_after` has elapsed expire (see Latches). The message then updates every input mapped to its topic. The payload must be a JSON object and `field` a top-level key. A payload that is not valid, a missing field, a value of the wrong type or a string that is not in the declared `values` leaves the last value in place and logs a warning naming the input. A message on a topic no input uses is ignored silently. Retained messages update inputs like any other.
 2. Latch events of the message are applied (see Latches). Derived states are computed in dependency order. A derived state that fails at run time (for example arithmetic on a never-seen input) logs a warning and is `nil`, so a condition that reads it does not match.
 3. Each output evaluates all its policies in order. The first policy whose `when` is true decides; when none is, `default` decides. Later policies are still evaluated for the trace, but are ignored.
+   The `min_on`/`min_off` hold is then applied to the decision (see Outputs): the desired state of an output is the one after the hold.
 4. A command is published when the desired state differs from the last command (an output with no command yet always differs), when the output's `observed` input receives a valid report that differs from the last command, or on reconnection, which publishes every output. A report that differs re-sends the last command once per report, and does not change the instant of the last command. The payload is exactly `{"state":"ON"}` or `{"state":"OFF"}`.
 
 A bad payload gives one warning for each input mapped to the topic. The engine returns warnings and does not log them; the service logs them. An `Inspect` evaluation (used by `status` and `explain`) computes everything but publishes nothing and changes nothing.
 
 The `since()` history of an input or latch survives a restart. That of a derived state does not follow a change that happens while the service is down: the derived value is not saved, so the first evaluation after a restart cannot see the transition.
 
-An input that has never received a valid message is `nil` (see `expressions.md`). `min_on`/`min_off` holds and time deadlines (including the instant a latch expires) are not applied yet: a latch that expires with no message in between is only reset by the next evaluation.
+An input that has never received a valid message is `nil` (see `expressions.md`).
 
 ## Behavior tests
 

@@ -22,7 +22,8 @@
 #                                 input, derived state or latch; the result
 #                                 can only be compared with a duration
 #   time_between("23:00","06:00") true if local time is within the range
-#                                 (handles midnight crossing)
+#                                 (handles midnight crossing; a bound inside a
+#                                 daylight saving time transition hour is refused)
 #   sun_below_horizon(offset)     true if the sun is below the horizon,
 #                                 optional offset ("-30m" = 30 min before
 #                                 sunset)

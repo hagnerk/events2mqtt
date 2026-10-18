@@ -89,6 +89,10 @@ func Step(c *Compiled, state State, now time.Time, trigger Trigger) (State, Resu
 		prevLatches[l.Name] = latchValue(work, l)
 	}
 
+	// One context per Step collects the earliest deadline (AD-4); the latch
+	// conditions evaluate in contexts of their own whose reports are discarded.
+	ctx := &EvalContext{Now: now, Zone: c.zone, Coordinates: c.coordinates}
+
 	// 1. Latch expiry.
 	expireLatches(c, &work, now)
 
@@ -98,6 +102,12 @@ func Step(c *Compiled, state State, now time.Time, trigger Trigger) (State, Resu
 		applyMessage(c, &work, msg, now, reported, warn)
 		if !msg.Retained {
 			applyLatchEvents(c, &work, msg, now, warn)
+		}
+	}
+
+	for _, l := range c.latches {
+		if e := work.latches[l.Name]; l.ResetAfter > 0 && !e.ChangedAt.IsZero() && latchValue(work, l) != l.Initial {
+			ctx.report(e.ChangedAt.Add(l.ResetAfter))
 		}
 	}
 
@@ -130,13 +140,8 @@ func Step(c *Compiled, state State, now time.Time, trigger Trigger) (State, Resu
 	}
 
 	// 3. Derived states.
-	ctx := &EvalContext{
-		Vars:        vars,
-		Now:         now,
-		Zone:        c.zone,
-		Coordinates: c.coordinates,
-		Stopped:     work.since,
-	}
+	ctx.Vars = vars
+	ctx.Stopped = work.since
 	for _, d := range c.derived {
 		out, err := d.Expr.Eval(ctx)
 		if err != nil {
@@ -179,6 +184,21 @@ func Step(c *Compiled, state State, now time.Time, trigger Trigger) (State, Resu
 			}
 			tr.Policies = append(tr.Policies, pt)
 		}
+		if cur.commanded != "" && desired != cur.commanded {
+			// AD-8: min_on / min_off hold a change of the commanded state.
+			min := o.MinOff
+			if cur.commanded == "ON" {
+				min = o.MinOn
+			}
+			if until := cur.changedAt.Add(min); min > 0 && now.Before(until) {
+				desired = cur.commanded
+				ctx.report(until)
+				tr.HeldUntil = until
+				if c.zone != nil {
+					tr.HeldUntil = until.In(c.zone)
+				}
+			}
+		}
 		tr.Desired = desired
 		res.Traces = append(res.Traces, tr)
 		res.Desired[o.Name] = desired
@@ -213,6 +233,7 @@ func Step(c *Compiled, state State, now time.Time, trigger Trigger) (State, Resu
 			Reason:  reason,
 		})
 	}
+	res.Deadline = ctx.next
 	if inspect {
 		return state.clone(), res
 	}

@@ -311,6 +311,21 @@ func (b *builder) compile(h head, path, key string, s scalar, schema engine.Sche
 		b.errorf(h.file, s.line, path, "sun_below_horizon() needs coordinates: set EVENTS2MQTT_LATITUDE and EVENTS2MQTT_LONGITUDE")
 		return nil
 	}
+	failed := false
+	seen := map[string]bool{}
+	for _, bound := range e.ClockBounds {
+		if seen[bound] {
+			continue
+		}
+		seen[bound] = true
+		if tr, ok := engine.FindClockTransition(b.zone, bound); ok {
+			b.errorf(h.file, s.line, path, "time_between() bound %q falls in a daylight saving time transition hour of %s (%s): use a bound outside it", bound, b.zone, tr)
+			failed = true
+		}
+	}
+	if failed {
+		return nil
+	}
 	return e
 }
 

@@ -2,7 +2,9 @@ package engine
 
 import (
 	"fmt"
+	"slices"
 	"strings"
+	"time"
 )
 
 // PolicyTrace is the evaluation of one output policy.
@@ -25,6 +27,10 @@ type Trace struct {
 	// Current is the commanded state at the start of the Step, or "none".
 	Current  string
 	Policies []PolicyTrace
+	// HeldUntil is the instant a min_on or min_off hold ends, when the
+	// decision was held back; Desired then is the held (commanded) state. It
+	// is the zero time when nothing was held.
+	HeldUntil time.Time
 }
 
 // FormatTrace renders t in the format of `explain`, with no trailing newline.
@@ -48,7 +54,28 @@ func FormatTrace(t Trace) string {
 		case p.Ignored:
 			line += "  (ignored)"
 		}
+		if p.Decides && !t.HeldUntil.IsZero() {
+			line += "  " + heldText(t)
+		}
 		b.WriteString("\n" + strings.TrimRight(line, " "))
 	}
+	if !t.HeldUntil.IsZero() && !slices.ContainsFunc(t.Policies, func(p PolicyTrace) bool { return p.Decides }) {
+		// default decided: no policy carries the marker.
+		b.WriteString("\n  default -> " + opposite(t.Desired) + "  " + heldText(t))
+	}
 	return b.String()
+}
+
+// heldText is the `held until` marker of a trace.
+func heldText(t Trace) string {
+	return "held until " + t.HeldUntil.Format(time.RFC3339)
+}
+
+// opposite returns the other state: a held decision is the one that differs
+// from the (commanded) desired state.
+func opposite(state string) string {
+	if state == "ON" {
+		return "OFF"
+	}
+	return "ON"
 }

@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	_ "time/tzdata"
 )
 
 func paris(t *testing.T) *time.Location {
@@ -452,5 +453,195 @@ func TestReferences(t *testing.T) {
 	}
 	if got := References(`a ==`); got != nil {
 		t.Errorf("References of a syntax error = %v, want none", got)
+	}
+}
+
+// deadlineOf evaluates src and returns the result with the reported deadline.
+func deadlineOf(t *testing.T, src string, c *EvalContext) (bool, time.Time) {
+	t.Helper()
+	b := evalBool(t, src, c)
+	return b, c.next
+}
+
+func sinceCtx(now time.Time, stopped map[SinceKey]time.Time, kv ...any) *EvalContext {
+	c := vars(kv...)
+	c.Now = now
+	c.Stopped = stopped
+	return c
+}
+
+func TestElapsedDeadlines(t *testing.T) {
+	now := time.Date(2026, 11, 2, 22, 1, 0, 0, time.UTC)
+	key := SinceKey{Name: "pir_kitchen", Value: true}
+	cases := []struct {
+		src  string
+		want bool
+		at   time.Time
+	}{
+		{`since(pir_kitchen, true) < duration("3m")`, true, now.Add(3 * time.Minute)},
+		{`since(pir_kitchen, true) <= duration("3m")`, true, now.Add(3*time.Minute + time.Nanosecond)},
+		{`since(pir_kitchen, true) > duration("3m")`, false, now.Add(3*time.Minute + time.Nanosecond)},
+		{`since(pir_kitchen, true) >= duration("3m")`, false, now.Add(3 * time.Minute)},
+		{`duration("3m") > since(pir_kitchen, true)`, true, now.Add(3 * time.Minute)},
+	}
+	for _, tc := range cases {
+		c := sinceCtx(now, map[SinceKey]time.Time{key: now}, "pir_kitchen", false)
+		got, at := deadlineOf(t, tc.src, c)
+		if got != tc.want || !at.Equal(tc.at) {
+			t.Errorf("%s = %v, deadline %v; want %v, %v", tc.src, got, at, tc.want, tc.at)
+		}
+	}
+}
+
+func TestElapsedNoDeadline(t *testing.T) {
+	now := time.Date(2026, 11, 2, 22, 1, 0, 0, time.UTC)
+	key := SinceKey{Name: "pir_kitchen", Value: true}
+	src := `since(pir_kitchen, true) < duration("3m")`
+	// The item equals the value: Elapsed is 0.
+	_, at := deadlineOf(t, src, sinceCtx(now, nil, "pir_kitchen", true))
+	if !at.IsZero() {
+		t.Errorf("equal item: deadline %v", at)
+	}
+	// Never seen: infinite.
+	_, at = deadlineOf(t, src, sinceCtx(now, nil, "pir_kitchen", nil))
+	if !at.IsZero() {
+		t.Errorf("never seen: deadline %v", at)
+	}
+	// Already crossed.
+	_, at = deadlineOf(t, src, sinceCtx(now, map[SinceKey]time.Time{key: now.Add(-10 * time.Minute)}, "pir_kitchen", false))
+	if !at.IsZero() {
+		t.Errorf("crossed: deadline %v", at)
+	}
+	// `<=` exactly at the threshold still reports the +1ns flip.
+	_, at = deadlineOf(t, `since(pir_kitchen, true) <= duration("3m")`,
+		sinceCtx(now, map[SinceKey]time.Time{key: now.Add(-3 * time.Minute)}, "pir_kitchen", false))
+	if !at.Equal(now.Add(time.Nanosecond)) {
+		t.Errorf("<= at the threshold: deadline %v", at)
+	}
+}
+
+func TestMinimumOfSeveralReports(t *testing.T) {
+	now := time.Date(2026, 11, 2, 22, 1, 0, 0, time.UTC)
+	key := SinceKey{Name: "pir_kitchen", Value: true}
+	c := sinceCtx(now, map[SinceKey]time.Time{key: now}, "pir_kitchen", false)
+	c.Zone = time.UTC
+	got, at := deadlineOf(t, `time_between("23:00", "06:00") or since(pir_kitchen, true) < duration("3m")`, c)
+	if !got || !at.Equal(now.Add(3*time.Minute)) {
+		t.Errorf("got %v, %v", got, at)
+	}
+	c = sinceCtx(now, map[SinceKey]time.Time{key: now}, "pir_kitchen", false)
+	_, at = deadlineOf(t, `since(pir_kitchen, true) < duration("3h") and time_between("22:30", "06:00")`, c)
+	if !at.Equal(now.Add(29 * time.Minute)) {
+		t.Errorf("minimum = %v", at)
+	}
+}
+
+func TestTimeBetweenDeadlines(t *testing.T) {
+	day := time.Date(2026, 11, 2, 0, 0, 0, 0, time.UTC)
+	src := `time_between("23:00", "06:00")`
+	c := vars()
+	c.Now = day.Add(19 * time.Hour)
+	got, at := deadlineOf(t, src, c)
+	if got || !at.Equal(day.Add(23*time.Hour)) {
+		t.Errorf("19:00: %v %v", got, at)
+	}
+	c = vars()
+	c.Now = day.Add(23 * time.Hour)
+	got, at = deadlineOf(t, src, c)
+	if !got || !at.Equal(day.Add(30*time.Hour)) {
+		t.Errorf("23:00: %v %v", got, at)
+	}
+	c = vars()
+	c.Now = day.Add(7 * time.Hour)
+	_, at = deadlineOf(t, src, c)
+	if !at.Equal(day.Add(23 * time.Hour)) {
+		t.Errorf("07:00: %v", at)
+	}
+}
+
+func TestTimeBetweenDeadlineOnDSTDay(t *testing.T) {
+	z := paris(t)
+	// 2026-03-29 is the spring forward day: the day has 23 hours.
+	c := vars()
+	c.Zone = z
+	c.Now = time.Date(2026, 3, 29, 12, 0, 0, 0, z)
+	_, at := deadlineOf(t, `time_between("23:00", "06:00")`, c)
+	if want := time.Date(2026, 3, 29, 23, 0, 0, 0, z); !at.Equal(want) {
+		t.Errorf("deadline %v, want %v", at, want)
+	}
+	c = vars()
+	c.Zone = z
+	c.Now = time.Date(2026, 3, 28, 23, 30, 0, 0, z)
+	_, at = deadlineOf(t, `time_between("23:00", "06:00")`, c)
+	if want := time.Date(2026, 3, 29, 6, 0, 0, 0, z); !at.Equal(want) {
+		t.Errorf("deadline %v, want %v", at, want)
+	}
+}
+
+func TestSunDeadlines(t *testing.T) {
+	coords := Coordinates{Latitude: 48.58, Longitude: 7.75}
+	c := vars()
+	c.Coordinates = &coords
+	c.Now = time.Date(2026, 6, 21, 12, 0, 0, 0, time.UTC)
+	got, at := deadlineOf(t, `sun_below_horizon()`, c)
+	if got || !at.After(c.Now) || at.After(c.Now.Add(12*time.Hour)) {
+		t.Errorf("noon: %v %v", got, at)
+	}
+	// With an offset the sunset deadline moves with it.
+	c2 := vars()
+	c2.Coordinates = &coords
+	c2.Now = c.Now
+	_, at2 := deadlineOf(t, `sun_below_horizon("-30m")`, c2)
+	if want := at.Add(-30 * time.Minute); !at2.Equal(want) {
+		t.Errorf("offset deadline %v, want %v", at2, want)
+	}
+	// The flip really happens at the deadline.
+	c3 := vars()
+	c3.Coordinates = &coords
+	c3.Now = at
+	if !evalBool(t, `sun_below_horizon()`, c3) {
+		t.Errorf("not below the horizon at the reported sunset")
+	}
+	// Polar night: no event within a year.
+	polar := Coordinates{Latitude: 89.9, Longitude: 0}
+	if _, ok := nextSunEvent(polar, time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC), time.UTC, 0); ok {
+		t.Errorf("polar night reported an event")
+	}
+}
+
+func TestFindClockTransition(t *testing.T) {
+	z := paris(t)
+	cases := []struct {
+		bound string
+		want  bool
+		rep   bool
+	}{
+		{"02:00", true, false}, {"02:30", true, false}, {"02:59", true, false},
+		{"03:00", false, false}, {"01:59", false, false}, {"23:00", false, false},
+	}
+	for _, tc := range cases {
+		tr, ok := FindClockTransition(z, tc.bound)
+		if ok != tc.want {
+			t.Errorf("%s: found %v (%v)", tc.bound, ok, tr)
+		}
+	}
+	tr, _ := FindClockTransition(z, "02:30")
+	if tr.Repeated || tr.From != "02:00" || tr.To != "03:00" || tr.At.Year() != 2025 {
+		t.Errorf("transition %+v", tr)
+	}
+	if _, ok := FindClockTransition(time.UTC, "02:30"); ok {
+		t.Error("UTC has no transition")
+	}
+	if _, ok := FindClockTransition(nil, "02:30"); ok {
+		t.Error("nil zone is skipped")
+	}
+	// A zone that repeats an hour in autumn: Lord Howe shifts by 30 minutes.
+	lh, err := time.LoadLocation("Australia/Lord_Howe")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr, ok := FindClockTransition(lh, "01:45")
+	if !ok || !tr.Repeated || tr.From != "01:30" || tr.To != "02:00" {
+		t.Errorf("Lord Howe 01:45: %+v %v", tr, ok)
 	}
 }

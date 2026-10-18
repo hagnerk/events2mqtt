@@ -54,6 +54,10 @@ type Expr struct {
 	// UsesSun is true when the expression calls sun_below_horizon, which
 	// needs coordinates.
 	UsesSun bool
+	// ClockBounds lists the "HH:MM" bounds of every time_between call, in
+	// source order; rules checks them against the daylight saving time
+	// transitions of the zone.
+	ClockBounds []string
 
 	prog *vm.Program
 }
@@ -85,7 +89,7 @@ func CompileExpr(src string, schema Schema) (*Expr, error) {
 	if kind == KindUnknown {
 		return nil, CompileErrors{{Message: "the expression has no bool, number, string or duration result", Line: 1, Column: 1}}
 	}
-	e := &Expr{Source: src, Kind: kind, UsesSun: a.usesSun, prog: prog}
+	e := &Expr{Source: src, Kind: kind, UsesSun: a.usesSun, ClockBounds: a.bounds, prog: prog}
 	for name := range a.refs {
 		e.Refs = append(e.Refs, name)
 	}
@@ -175,6 +179,7 @@ type analyzer struct {
 	refs    map[string]bool
 	since   map[SinceKey]bool
 	usesSun bool
+	bounds  []string
 
 	// sinceCalls are the rewritten since() calls; compared marks those used
 	// as an operand of an ordered comparison against a duration.
@@ -403,6 +408,8 @@ func (a *analyzer) call(node *ast.Node, n *ast.CallNode) {
 				a.errorf(n.Arguments[1], "%s", err2)
 			case s == e:
 				a.errorf(n, "time_between() start and end are equal: %q", start)
+			default:
+				a.bounds = append(a.bounds, start, end)
 			}
 		}
 		a.inject(node, n)

@@ -106,9 +106,20 @@ func flip(op string) string {
 
 // compareElapsed evaluates `e op d`. An infinite Elapsed is greater than any
 // duration.
+//
+// It reports the instant the result flips (AD-4): `<` and `>=` at Since + d,
+// `<=` and `>` one nanosecond later. An Elapsed that is 0 because the item
+// equals the value (zero Since), or infinite, never flips on its own.
 func compareElapsed(op string, e Elapsed, d time.Duration) bool {
 	if e.Infinite {
 		return op == ">" || op == ">="
+	}
+	if e.ctx != nil && !e.Since.IsZero() {
+		crossing := e.Since.Add(d)
+		if op == "<=" || op == ">" {
+			crossing = crossing.Add(time.Nanosecond)
+		}
+		e.ctx.report(crossing)
 	}
 	return orderedResult(op, cmpDur(e.Duration, d))
 }
@@ -275,7 +286,7 @@ func fnSince(p ...any) (any, error) {
 	if d < 0 {
 		d = 0
 	}
-	return Elapsed{Duration: d, Since: at}, nil
+	return Elapsed{Duration: d, Since: at, ctx: c}, nil
 }
 
 // parseClock parses "HH:MM" into the offset from midnight.
@@ -305,6 +316,9 @@ func fnTimeBetween(p ...any) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	for _, bound := range []time.Duration{start, end} {
+		c.report(nextWallClock(c.Now, c.Zone, bound))
+	}
 	local := c.Now.In(c.Zone)
 	// Wall-clock time of day, so that a DST day does not shift the bounds.
 	tod := time.Duration(local.Hour())*time.Hour + time.Duration(local.Minute())*time.Minute +
@@ -313,6 +327,59 @@ func fnTimeBetween(p ...any) (any, error) {
 		return tod >= start && tod < end, nil
 	}
 	return tod >= start || tod < end, nil
+}
+
+// nextWallClock returns the first instant strictly after now whose wall-clock
+// time of day in zone is tod (an offset from midnight). Bounds inside a
+// daylight saving time transition hour are refused when the rules load, so
+// plain date arithmetic in the zone is exact here.
+func nextWallClock(now time.Time, zone *time.Location, tod time.Duration) time.Time {
+	local := now.In(zone)
+	for day := 0; day <= 7; day++ {
+		t := time.Date(local.Year(), local.Month(), local.Day()+day,
+			int(tod/time.Hour), int(tod%time.Hour/time.Minute), 0, 0, zone)
+		if t.After(now) {
+			return t
+		}
+	}
+	return time.Time{}
+}
+
+// sunSearchDays bounds the search for the next sunrise or sunset: a polar
+// day or night lasts less than a year.
+const sunSearchDays = 366
+
+// nextSunEvent returns the first sunrise or sunset, shifted by offset,
+// strictly after now. It searches further ahead when none is near, and
+// reports false when there is none within a year (polar day or night).
+func nextSunEvent(c Coordinates, now time.Time, zone *time.Location, offset time.Duration) (time.Time, bool) {
+	local := now.In(zone)
+	var best time.Time
+	hit := -2
+	for shift := -1; shift <= sunSearchDays; shift++ {
+		day := local.AddDate(0, 0, shift)
+		rise, set := sunrise.SunriseSunset(c.Latitude, c.Longitude, day.Year(), day.Month(), day.Day())
+		for _, t := range []time.Time{rise, set} {
+			if t.IsZero() {
+				continue
+			}
+			t = t.Add(offset)
+			if t.After(now) && (best.IsZero() || t.Before(best)) {
+				best = t
+			}
+		}
+		// The events of one date may fall on the neighbouring one, so the
+		// day after the first hit is looked at too.
+		if !best.IsZero() {
+			if hit == -2 {
+				hit = shift
+			}
+			if shift > hit {
+				break
+			}
+		}
+	}
+	return best, !best.IsZero()
 }
 
 // fnSunBelowHorizon implements sun_below_horizon(offset).
@@ -333,6 +400,9 @@ func fnSunBelowHorizon(p ...any) (any, error) {
 		if err != nil {
 			return nil, err
 		}
+	}
+	if next, ok := nextSunEvent(*c.Coordinates, c.Now, c.Zone, offset); ok {
+		c.report(next)
 	}
 	return sunBelowHorizon(*c.Coordinates, c.Now, c.Zone, offset), nil
 }

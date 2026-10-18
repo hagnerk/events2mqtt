@@ -80,6 +80,10 @@ type Elapsed struct {
 	// Since is the instant the item stopped equalling the value. It is the
 	// zero time when Duration is 0 or Infinite.
 	Since time.Time
+
+	// ctx is the evaluation context that built the value; the comparison
+	// overloads report the crossing instant to it (AD-4).
+	ctx *EvalContext
 }
 
 // EvalContext is everything an expression reads at run time. A Step builds a
@@ -99,6 +103,22 @@ type EvalContext struct {
 	// Stopped holds, per since pair, the instant the item last stopped
 	// equalling the value. An absent pair means "never".
 	Stopped map[SinceKey]time.Time
+
+	// next is the earliest instant reported by report; zero means none
+	// (AD-4). Step reads it into Result.Deadline.
+	next time.Time
+}
+
+// report records t as an instant at which the result of the evaluation may
+// change. Only the minimum strictly after Now is kept: a reported deadline
+// may be early, never late.
+func (c *EvalContext) report(t time.Time) {
+	if c == nil || !t.After(c.Now) {
+		return
+	}
+	if c.next.IsZero() || t.Before(c.next) {
+		c.next = t
+	}
 }
 
 // ctxName is the env key under which Run passes the evaluation context to the
