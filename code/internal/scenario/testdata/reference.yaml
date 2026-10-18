@@ -90,7 +90,6 @@ scenarios:
       kitchen_lamp_3: OFF
 
   - name: switch B toggles lamps 3 and 4
-    skip: "story 5, latch events"
     at: "2026-11-02T11:00:00"
     events:
       - { topic: zigbee2mqtt/kitchen_switch_b, payload: { action: single } }

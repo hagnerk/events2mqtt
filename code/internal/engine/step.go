@@ -89,12 +89,16 @@ func Step(c *Compiled, state State, now time.Time, trigger Trigger) (State, Resu
 		prevLatches[l.Name] = latchValue(work, l)
 	}
 
-	// 1. Latch expiry: a seam for story 5.
+	// 1. Latch expiry.
+	expireLatches(c, &work, now)
 
-	// 2. The message.
+	// 2. The message: inputs first, then latch events.
 	reported := map[string]bool{}
 	if msg, ok := trigger.(Message); ok {
 		applyMessage(c, &work, msg, now, reported, warn)
+		if !msg.Retained {
+			applyLatchEvents(c, &work, msg, now, warn)
+		}
 	}
 
 	vars := map[string]any{}
@@ -222,6 +226,95 @@ func latchValue(s State, l LatchDef) any {
 		return e.Value
 	}
 	return l.Initial
+}
+
+// expireLatches returns to its initial value every latch whose reset_after has
+// elapsed. The new changed_at is the logical expiry instant, not now. A latch
+// already at its initial value is left alone.
+func expireLatches(c *Compiled, s *State, now time.Time) {
+	for _, l := range c.latches {
+		e := s.latches[l.Name]
+		if l.ResetAfter <= 0 || e.ChangedAt.IsZero() || latchValue(*s, l) == l.Initial {
+			continue
+		}
+		expiry := e.ChangedAt.Add(l.ResetAfter)
+		if now.Before(expiry) {
+			continue
+		}
+		s.latches[l.Name] = Entry{Value: l.Initial, ChangedAt: expiry}
+	}
+}
+
+// applyLatchEvents fires the events matched by a non-retained message. Each
+// latch takes at most one transition, the first that fits. Latch values are
+// read as they were before the message, so a message never chains two
+// latches; the results are written once every latch has been evaluated.
+func applyLatchEvents(c *Compiled, s *State, msg Message, now time.Time, warn func(item, format string, args ...any)) {
+	var payload map[string]any
+	decoded := false
+	before := map[string]any{}
+	for _, l := range c.latches {
+		before[l.Name] = latchValue(*s, l)
+	}
+	next := map[string]Entry{}
+	for _, l := range c.latches {
+		fired := map[string]bool{}
+		for _, ev := range l.Events {
+			if ev.Topic != msg.Topic {
+				continue
+			}
+			if !decoded {
+				decoded = true
+				if json.Unmarshal(msg.Payload, &payload) != nil {
+					payload = nil
+				}
+			}
+			if v, ok := payload[ev.Field].(string); ok && v == ev.Equals {
+				fired[ev.Name] = true
+			}
+		}
+		if len(fired) == 0 {
+			continue
+		}
+		cur, _ := before[l.Name].(string)
+		age := time.Duration(math.MaxInt64)
+		if at := s.latches[l.Name].ChangedAt; !at.IsZero() {
+			age = now.Sub(at)
+		}
+		for _, t := range l.Transitions {
+			if !fired[t.On] || !slices.Contains(t.From, cur) {
+				continue
+			}
+			if t.When != nil {
+				vars := map[string]any{StateAge: age}
+				for _, in := range c.inputs {
+					vars[in.Name] = s.inputs[in.Name].Value
+				}
+				for name, v := range before {
+					vars[name] = v
+				}
+				ok, err := t.When.EvalBool(&EvalContext{
+					Vars:        vars,
+					Now:         now,
+					Zone:        c.zone,
+					Coordinates: c.coordinates,
+					Stopped:     s.since,
+				})
+				if err != nil {
+					warn(l.Name, "transition on %q: cannot evaluate %q: %v", t.On, t.When.Source, err)
+					ok = false
+				}
+				if !ok {
+					continue
+				}
+			}
+			next[l.Name] = Entry{Value: t.To, ChangedAt: now}
+			break
+		}
+	}
+	for name, e := range next {
+		s.latches[name] = e
+	}
 }
 
 // applyMessage updates every input mapped to the message topic. A problem

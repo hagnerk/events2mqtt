@@ -1,0 +1,151 @@
+# =============================================================================
+# latches.yaml - the three-level kitchen button (CAP-4)
+#
+# Replayed by `go test` under a simulated clock. The configuration is inline:
+# the kitchen_level latch of configuration-model.md and two lamps.
+# =============================================================================
+
+settings:
+  timezone: UTC
+
+config:
+  latches:
+    kitchen_level:
+      values: [off, low, high]
+      initial: off
+      reset_after: 3h
+      events:
+        press:
+          topic: zigbee2mqtt/kitchen_pushbutton
+          field: action
+          equals: single
+      transitions:
+        - on: press
+          from: [off]
+          to: low
+        - on: press
+          from: [low]
+          when: state_age < duration("1s")
+          to: high
+        - on: press
+          from: [low, high]
+          to: off
+  outputs:
+    kitchen_lamp_1:
+      topic: zigbee2mqtt/kitchen_lamp_1/set
+      default: OFF
+      policies:
+        - name: level
+          when: kitchen_level in ["low", "high"]
+          state: ON
+    kitchen_lamp_2:
+      topic: zigbee2mqtt/kitchen_lamp_2/set
+      default: OFF
+      policies:
+        - name: level-high
+          when: kitchen_level == "high"
+          state: ON
+
+scenarios:
+  - name: a press while off gives low
+    at: "2026-11-02T12:00:00Z"
+    events:
+      - { topic: zigbee2mqtt/kitchen_pushbutton, payload: { action: single } }
+    expect:
+      kitchen_lamp_1: ON
+      kitchen_lamp_2: OFF
+
+  - name: a press 0.5 s after low gives high
+    at: "2026-11-02T12:00:00Z"
+    events:
+      - { topic: zigbee2mqtt/kitchen_pushbutton, payload: { action: single } }
+    expect:
+      kitchen_lamp_1: ON
+      kitchen_lamp_2: OFF
+    then:
+      - at: "2026-11-02T12:00:00.5Z"
+        events:
+          - { topic: zigbee2mqtt/kitchen_pushbutton, payload: { action: single } }
+        expect:
+          kitchen_lamp_1: ON
+          kitchen_lamp_2: ON
+
+  - name: a later press after high gives off
+    at: "2026-11-02T12:00:00Z"
+    events:
+      - { topic: zigbee2mqtt/kitchen_pushbutton, payload: { action: single } }
+    expect:
+      kitchen_lamp_1: ON
+    then:
+      - at: "2026-11-02T12:00:00.5Z"
+        events:
+          - { topic: zigbee2mqtt/kitchen_pushbutton, payload: { action: single } }
+        expect:
+          kitchen_lamp_2: ON
+      - at: "2026-11-02T12:10:00Z"
+        events:
+          - { topic: zigbee2mqtt/kitchen_pushbutton, payload: { action: single } }
+        expect:
+          kitchen_lamp_1: OFF
+          kitchen_lamp_2: OFF
+
+  - name: a press while high gives off
+    at: "2026-11-02T12:00:00Z"
+    given:
+      kitchen_level: high
+    events:
+      - { topic: zigbee2mqtt/kitchen_pushbutton, payload: { action: single } }
+    expect:
+      kitchen_lamp_1: OFF
+      kitchen_lamp_2: OFF
+
+  - name: a press after more than 1 s in low gives off
+    at: "2026-11-02T12:00:00Z"
+    given:
+      kitchen_level: { value: low, since: "2026-11-02T11:59:58Z" }
+    events:
+      - { topic: zigbee2mqtt/kitchen_pushbutton, payload: { action: single } }
+    expect:
+      kitchen_lamp_1: OFF
+      kitchen_lamp_2: OFF
+
+  - name: a retained press and a double action are ignored
+    at: "2026-11-02T12:00:00Z"
+    events:
+      - { topic: zigbee2mqtt/kitchen_pushbutton, payload: { action: single }, retained: true }
+      - { topic: zigbee2mqtt/kitchen_pushbutton, payload: { action: double } }
+    expect:
+      kitchen_lamp_1: OFF
+      kitchen_lamp_2: OFF
+
+  - name: a latch restored as high since 3 h expires on the first step
+    at: "2026-11-02T12:00:00Z"
+    given:
+      kitchen_level: { value: high, since: "2026-11-02T09:00:00Z" }
+    expect:
+      kitchen_lamp_1: OFF
+      kitchen_lamp_2: OFF
+
+  - name: a low latch expires 3 h later and the next press starts again at low
+    at: "2026-11-02T12:00:00Z"
+    events:
+      - { topic: zigbee2mqtt/kitchen_pushbutton, payload: { action: single } }
+    expect:
+      kitchen_lamp_1: ON
+    then:
+      - at: "2026-11-02T14:59:00Z"
+        events:
+          - { topic: zigbee2mqtt/unrelated, payload: { action: single } }
+        expect:
+          kitchen_lamp_1: ON
+      - at: "2026-11-02T15:00:00Z"
+        events:
+          - { topic: zigbee2mqtt/unrelated, payload: { action: single } }
+        expect:
+          kitchen_lamp_1: OFF
+      - at: "2026-11-02T15:01:00Z"
+        events:
+          - { topic: zigbee2mqtt/kitchen_pushbutton, payload: { action: single } }
+        expect:
+          kitchen_lamp_1: ON
+          kitchen_lamp_2: OFF

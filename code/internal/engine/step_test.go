@@ -308,3 +308,315 @@ func TestRuntimeErrors(t *testing.T) {
 		t.Errorf("policy matched: %+v", res.Traces[0])
 	}
 }
+
+const stepLatchConfig = `inputs:
+  mode: {topic: t/m, field: mode, type: string, values: [a, b]}
+  other: {topic: t/o, field: x, type: bool}
+latches:
+  level:
+    values: [off, low, high]
+    initial: off
+    reset_after: 3h
+    events:
+      press: {topic: t/btn, field: action, equals: single}
+    transitions:
+      - {on: press, from: [off], to: low}
+      - {on: press, from: [low], when: 'state_age < duration("1s")', to: high}
+      - {on: press, from: [low, high], to: off}
+  twin:
+    values: [off, on]
+    initial: off
+    events:
+      press: {topic: t/btn, field: action, equals: single}
+    transitions:
+      - {on: press, from: [off], when: 'level == "off"', to: on}
+      - {on: press, from: [on], to: off}
+  boom:
+    values: [off, on]
+    initial: off
+    events:
+      press: {topic: t/boom, field: action, equals: go}
+    transitions:
+      - {on: press, from: [off], when: 'state_age > duration("1s") and other', to: on}
+outputs:
+  lamp:
+    topic: t/lamp/set
+    default: OFF
+    policies:
+      - {name: lit, when: 'level in ["low", "high"]', state: ON}
+`
+
+var press = msg("t/btn", `{"action":"single"}`)
+
+func latchOf(s engine.State, name string) engine.Entry {
+	return engine.Export(s).Latches[name]
+}
+
+func latchStart(t *testing.T, snap engine.Snapshot) (*engine.Compiled, engine.State) {
+	t.Helper()
+	c := loadCfg(t, stepLatchConfig, nil)
+	s, w := engine.Restore(c, snap)
+	if len(w) != 0 {
+		t.Fatal(w)
+	}
+	return c, s
+}
+
+func TestLatchPressToggleAndOutputs(t *testing.T) {
+	c, s := latchStart(t, engine.Snapshot{})
+	s, res := engine.Step(c, s, t0, press)
+	if e := latchOf(s, "level"); e.Value != "low" || !e.ChangedAt.Equal(t0) {
+		t.Fatalf("press: %+v", e)
+	}
+	if len(res.Publications) != 1 || res.Publications[0].State != "ON" {
+		t.Errorf("publications = %+v", res.Publications)
+	}
+	s, _ = engine.Step(c, s, t0.Add(10*time.Second), press) // low for 10 s -> off
+	if e := latchOf(s, "level"); e.Value != "off" {
+		t.Errorf("toggle: %+v", e)
+	}
+}
+
+func TestLatchTimedUpgrade(t *testing.T) {
+	c, s := latchStart(t, engine.Snapshot{})
+	s, _ = engine.Step(c, s, t0, press)
+	s, _ = engine.Step(c, s, t0.Add(500*time.Millisecond), press)
+	if e := latchOf(s, "level"); e.Value != "high" {
+		t.Errorf("upgrade: %+v", e)
+	}
+	s, _ = engine.Step(c, s, t0.Add(time.Second), press)
+	if e := latchOf(s, "level"); e.Value != "off" {
+		t.Errorf("press while high: %+v", e)
+	}
+}
+
+func TestLatchTimedNoUpgrade(t *testing.T) {
+	c, s := latchStart(t, engine.Snapshot{})
+	s, _ = engine.Step(c, s, t0, press)
+	s, _ = engine.Step(c, s, t0.Add(2*time.Second), press)
+	if e := latchOf(s, "level"); e.Value != "off" {
+		t.Errorf("no upgrade: %+v", e)
+	}
+}
+
+func TestLatchNoTransitionFits(t *testing.T) {
+	c := loadCfg(t, `latches:
+  l:
+    values: [a, b, c]
+    initial: a
+    events:
+      e: {topic: t/btn, field: action, equals: single}
+    transitions:
+      - {on: e, from: [b], to: c}
+`, nil)
+	at := t0.Add(-time.Hour)
+	s, _ := engine.Restore(c, engine.Snapshot{Latches: map[string]engine.Entry{"l": {Value: "a", ChangedAt: at}}})
+	s, _ = engine.Step(c, s, t0, press)
+	if e := latchOf(s, "l"); e.Value != "a" || !e.ChangedAt.Equal(at) {
+		t.Errorf("entry %+v", e)
+	}
+}
+
+func TestLatchSameValueRestartsAge(t *testing.T) {
+	c := loadCfg(t, `latches:
+  l:
+    values: [a, b]
+    initial: a
+    reset_after: 1h
+    events:
+      e: {topic: t/btn, field: action, equals: single}
+    transitions:
+      - {on: e, from: [b], to: b}
+`, nil)
+	s, _ := engine.Restore(c, engine.Snapshot{Latches: map[string]engine.Entry{"l": {Value: "b", ChangedAt: t0.Add(-30 * time.Minute)}}})
+	s, _ = engine.Step(c, s, t0, press)
+	if e := latchOf(s, "l"); e.Value != "b" || !e.ChangedAt.Equal(t0) {
+		t.Errorf("entry %+v", e)
+	}
+	// reset_after restarted: still b 59 minutes later.
+	s, _ = engine.Step(c, s, t0.Add(59*time.Minute), engine.Deadline{})
+	if e := latchOf(s, "l"); e.Value != "b" {
+		t.Errorf("entry %+v", e)
+	}
+}
+
+func TestLatchIgnoredMessages(t *testing.T) {
+	c, s := latchStart(t, engine.Snapshot{})
+	for _, m := range []engine.Message{
+		msg("t/btn", `{"action":"double"}`),
+		msg("t/other", `{"action":"single"}`),
+		msg("t/btn", `not json`),
+		msg("t/btn", `{"other":"single"}`),
+		msg("t/btn", `{"action":1}`),
+		msg("t/btn", `[]`),
+		{Topic: "t/btn", Payload: []byte(`{"action":"single"}`), Retained: true},
+	} {
+		next, res := engine.Step(c, s, t0, m)
+		if e := latchOf(next, "level"); !e.ChangedAt.IsZero() {
+			t.Errorf("%s: %+v", m.Payload, e)
+		}
+		if len(res.Warnings) != 0 {
+			t.Errorf("%s: warnings %v", m.Payload, res.Warnings)
+		}
+	}
+}
+
+func TestLatchRetainedUpdatesInputs(t *testing.T) {
+	c, s := latchStart(t, engine.Snapshot{})
+	s, _ = engine.Step(c, s, t0, engine.Message{Topic: "t/m", Payload: []byte(`{"mode":"a"}`), Retained: true})
+	if engine.Export(s).Inputs["mode"].Value != "a" {
+		t.Error("input not updated")
+	}
+}
+
+func TestLatchExpiryAtStepStart(t *testing.T) {
+	since := t0.Add(-3 * time.Hour)
+	c, s := latchStart(t, engine.Snapshot{Latches: map[string]engine.Entry{"level": {Value: "high", ChangedAt: since}}})
+	// Restored expiry on the first Step, with an unrelated message.
+	s2, res := engine.Step(c, s, t0, msg("t/o", `{"x":true}`))
+	if e := latchOf(s2, "level"); e.Value != "off" || !e.ChangedAt.Equal(t0) {
+		t.Errorf("expiry: %+v", e)
+	}
+	if res.Desired["lamp"] != "OFF" {
+		t.Errorf("desired %v", res.Desired)
+	}
+	// A later Step keeps the logical instant.
+	s3, _ := engine.Step(c, s, t0.Add(time.Hour), msg("t/o", `{"x":true}`))
+	if e := latchOf(s3, "level"); !e.ChangedAt.Equal(t0) || e.Value != "off" {
+		t.Errorf("expiry: %+v", e)
+	}
+	// Press after expiry in the same Step runs from initial.
+	s4, _ := engine.Step(c, s, t0.Add(time.Hour), press)
+	if e := latchOf(s4, "level"); e.Value != "low" || !e.ChangedAt.Equal(t0.Add(time.Hour)) {
+		t.Errorf("press after expiry: %+v", e)
+	}
+}
+
+func TestLatchExpiryUsesLogicalInstant(t *testing.T) {
+	c, s := latchStart(t, engine.Snapshot{Latches: map[string]engine.Entry{"level": {Value: "low", ChangedAt: t0}}})
+	s, _ = engine.Step(c, s, t0.Add(5*time.Hour), msg("t/o", `{"x":true}`))
+	if e := latchOf(s, "level"); e.Value != "off" || !e.ChangedAt.Equal(t0.Add(3*time.Hour)) {
+		t.Errorf("entry %+v", e)
+	}
+}
+
+func TestLatchAlreadyInitialUnchanged(t *testing.T) {
+	old := t0.Add(-10 * time.Hour)
+	c, s := latchStart(t, engine.Snapshot{Latches: map[string]engine.Entry{"level": {Value: "off", ChangedAt: old}}})
+	s, _ = engine.Step(c, s, t0, msg("t/o", `{"x":true}`))
+	if e := latchOf(s, "level"); e.Value != "off" || !e.ChangedAt.Equal(old) {
+		t.Errorf("entry %+v", e)
+	}
+}
+
+func TestLatchInspectSeesExpiryButKeepsState(t *testing.T) {
+	c, s := latchStart(t, engine.Snapshot{Latches: map[string]engine.Entry{"level": {Value: "high", ChangedAt: t0.Add(-4 * time.Hour)}}})
+	s2, res := engine.Step(c, s, t0, engine.Inspect{})
+	if e := latchOf(s2, "level"); e.Value != "high" {
+		t.Errorf("inspect changed the state: %+v", e)
+	}
+	if res.Desired["lamp"] != "OFF" {
+		t.Errorf("trace did not see the expiry: %v", res.Desired)
+	}
+}
+
+func TestLatchNeverTransitionedAgeIsMaximum(t *testing.T) {
+	c, s := latchStart(t, engine.Snapshot{})
+	s, _ = engine.Step(c, s, t0, msg("t/o", `{"x":true}`))
+	s, res := engine.Step(c, s, t0, msg("t/boom", `{"action":"go"}`))
+	if e := latchOf(s, "boom"); e.Value != "on" {
+		t.Errorf("entry %+v warnings %v", e, res.Warnings)
+	}
+}
+
+// A latch condition reads the inputs as updated by the very message that fires
+// the event.
+func TestLatchWhenReadsInputsUpdatedByTheSameMessage(t *testing.T) {
+	c := loadCfg(t, `inputs:
+  armed: {topic: t/btn, field: armed, type: bool}
+latches:
+  l:
+    values: [a, b]
+    initial: a
+    events:
+      e: {topic: t/btn, field: action, equals: single}
+    transitions:
+      - {on: e, from: [a], when: armed, to: b}
+`, nil)
+	s, _ := engine.Restore(c, engine.Snapshot{})
+	s, _ = engine.Step(c, s, t0, msg("t/btn", `{"action":"single","armed":false}`))
+	if e := engine.Export(s).Latches["l"]; !e.ChangedAt.IsZero() {
+		t.Errorf("latch moved although the same message set armed to false: %+v", e)
+	}
+	s, _ = engine.Step(c, s, t0, msg("t/btn", `{"action":"single","armed":true}`))
+	if e := engine.Export(s).Latches["l"]; e.Value != "b" {
+		t.Errorf("latch = %v, want b", e.Value)
+	}
+}
+
+func TestLatchWhenErrorWarns(t *testing.T) {
+	c := loadCfg(t, `inputs:
+  n: {topic: t/n, field: v, type: number}
+latches:
+  l:
+    values: [a, b]
+    initial: a
+    events:
+      e: {topic: t/btn, field: action, equals: single}
+    transitions:
+      - {on: e, from: [a], when: 'n / 0 > 1 or 1 / (n - n) > 1', to: b}
+`, nil)
+	s, _ := engine.Restore(c, engine.Snapshot{})
+	s, res := engine.Step(c, s, t0, press)
+	if e := latchOf(s, "l"); !e.ChangedAt.IsZero() {
+		t.Errorf("entry %+v", e)
+	}
+	if len(res.Warnings) != 1 || res.Warnings[0].Item != "l" {
+		t.Errorf("warnings %+v", res.Warnings)
+	}
+}
+
+func TestLatchTwoLatchesReadBeforeValues(t *testing.T) {
+	c, s := latchStart(t, engine.Snapshot{})
+	// twin's when reads level == "off" as it was before the message.
+	s, _ = engine.Step(c, s, t0, press)
+	if l, tw := latchOf(s, "level").Value, latchOf(s, "twin").Value; l != "low" || tw != "on" {
+		t.Errorf("level=%v twin=%v", l, tw)
+	}
+}
+
+func TestLatchSinceTracking(t *testing.T) {
+	c := loadCfg(t, `latches:
+  l:
+    values: [a, b]
+    initial: a
+    events:
+      e: {topic: t/btn, field: action, equals: single}
+    transitions:
+      - {on: e, from: [a], to: b}
+      - {on: e, from: [b], to: a}
+derived:
+  recent: since(l, "b") < duration("1m")
+`, nil)
+	s, _ := engine.Restore(c, engine.Snapshot{})
+	key := engine.SinceKey{Name: "l", Value: "b"}
+	s, _ = engine.Step(c, s, t0, press)
+	if _, ok := engine.Export(s).Since[key]; ok {
+		t.Error("pair kept while equal")
+	}
+	s, _ = engine.Step(c, s, t0.Add(time.Minute), press)
+	if at := engine.Export(s).Since[key]; !at.Equal(t0.Add(time.Minute)) {
+		t.Errorf("since = %v", at)
+	}
+}
+
+func TestLatchPurity(t *testing.T) {
+	c, s := latchStart(t, engine.Snapshot{Latches: map[string]engine.Entry{"level": {Value: "low", ChangedAt: t0.Add(-4 * time.Hour)}}})
+	before := engine.Export(s)
+	for _, trig := range []engine.Trigger{press, engine.Deadline{}, engine.Reconnect{}, engine.Inspect{}} {
+		_, _ = engine.Step(c, s, t0, trig)
+		if !reflect.DeepEqual(engine.Export(s), before) {
+			t.Errorf("%T: input state changed", trig)
+		}
+	}
+}

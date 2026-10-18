@@ -72,6 +72,13 @@ latches:
 
 A transition `when` reads inputs, latches and `state_age`, never a derived state. `state_age` exists in no other expression.
 
+Latches follow these rules (expiry on every evaluation, events on each non-retained message):
+
+- **Expiry.** Before anything else, a latch that has transitioned at least once, whose value differs from `initial` and whose `reset_after` has elapsed returns to `initial`. Its `changed_at` becomes the expiry instant (`changed_at + reset_after`), not the current time. This also applies to a value restored after a restart, on the first evaluation. A latch already at `initial` is left alone. After an expiry, `state_age` counts from the expiry instant.
+- **Events.** A message fires a latch event when its topic equals the event's `topic` and its top-level `field` is a JSON string equal to `equals`. Anything else (invalid JSON, a missing field, a non-string value, another value) is ignored silently. A retained message updates inputs but never fires an event.
+- **One transition per message.** Each latch takes at most one transition per message: the first, in list order, whose event fired, whose `from` contains the current value and whose `when` is absent or true. A `when` that fails at run time logs a warning naming the latch and counts as false. A transition to the current value still counts: it restarts `state_age` and `reset_after`.
+- **What `when` reads.** Inputs as updated by the message, latch values as they were before it (after expiry), so one message never chains two latches, and `state_age`, the time since the latch's last transition. `state_age` is the maximum duration for a latch that never transitioned.
+
 ## Outputs
 
 ```yaml
@@ -100,8 +107,8 @@ An expression calling `sun_below_horizon` is refused when `EVENTS2MQTT_LATITUDE`
 
 The engine evaluates the rules on every input message, time deadline and (re)connection, always in the same order:
 
-1. The message updates every input mapped to its topic. The payload must be a JSON object and `field` a top-level key. A payload that is not valid, a missing field, a value of the wrong type or a string that is not in the declared `values` leaves the last value in place and logs a warning naming the input. A message on a topic no input uses is ignored silently. Retained messages update inputs like any other.
-2. Derived states are computed in dependency order. A derived state that fails at run time (for example arithmetic on a never-seen input) logs a warning and is `nil`, so a condition that reads it does not match.
+1. Latches whose `reset_after` has elapsed expire (see Latches). The message then updates every input mapped to its topic. The payload must be a JSON object and `field` a top-level key. A payload that is not valid, a missing field, a value of the wrong type or a string that is not in the declared `values` leaves the last value in place and logs a warning naming the input. A message on a topic no input uses is ignored silently. Retained messages update inputs like any other.
+2. Latch events of the message are applied (see Latches). Derived states are computed in dependency order. A derived state that fails at run time (for example arithmetic on a never-seen input) logs a warning and is `nil`, so a condition that reads it does not match.
 3. Each output evaluates all its policies in order. The first policy whose `when` is true decides; when none is, `default` decides. Later policies are still evaluated for the trace, but are ignored.
 4. A command is published when the desired state differs from the last command (an output with no command yet always differs), when the output's `observed` input receives a valid report that differs from the last command, or on reconnection, which publishes every output. A report that differs re-sends the last command once per report, and does not change the instant of the last command. The payload is exactly `{"state":"ON"}` or `{"state":"OFF"}`.
 
@@ -109,7 +116,7 @@ A bad payload gives one warning for each input mapped to the topic. The engine r
 
 The `since()` history of an input or latch survives a restart. That of a derived state does not follow a change that happens while the service is down: the derived value is not saved, so the first evaluation after a restart cannot see the transition.
 
-An input that has never received a valid message is `nil` (see `expressions.md`). Latch events, `min_on`/`min_off` holds and time deadlines are not applied yet.
+An input that has never received a valid message is `nil` (see `expressions.md`). `min_on`/`min_off` holds and time deadlines (including the instant a latch expires) are not applied yet: a latch that expires with no message in between is only reset by the next evaluation.
 
 ## Behavior tests
 
