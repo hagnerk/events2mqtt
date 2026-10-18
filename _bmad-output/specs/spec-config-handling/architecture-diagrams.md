@@ -1,29 +1,40 @@
 # Architecture Diagrams
 
+The component and dependency diagrams are in `ARCHITECTURE-SPINE.md`. This file sketches the main loop.
+
 ## Reconciliation loop
 
 ```
-Reconcile -> wait (MQTT message or timer) -> update state if MQTT -> Reconcile -> ...
+wait (MQTT message, reconnect, or timer) -> Step -> publish, save, reset timer -> wait -> ...
 ```
 
 ```go
 for {
-    deadline := engine.Reconcile(state, clock.Now())
-    timer.Reset(time.Until(deadline))
-
     select {
     case msg := <-mqttCh:
-        state.Update(msg)
+        trigger = engine.Message(msg)
+    case <-reconnectCh:
+        trigger = engine.Reconnect()
     case <-timer.C:
-        // a time deadline was reached; nothing to update
+        trigger = engine.Deadline()
     }
+
+    next, result := engine.Step(compiled, state, clock.Now(), trigger)
+    state = next                       // the loop is the only owner of state
+    publish(result.Publications)       // dropped in dry-run or while disconnected
+    if result.StateChanged && !dryRun {
+        store.Save(state)
+    }
+    resetTimer(result.Deadline)
 }
 ```
 
-- `state` is the snapshot of inputs: the last value of each sensor and the value of each latch. Output state is the result of the computation and is kept separately.
-- `Reconcile` performs four steps:
-  1. It evaluates derived states from `state` and the current time.
-  2. For each output, it keeps the first policy that applies.
-  3. It publishes only the outputs whose desired state differs from the current or observed state, honoring `min_on` and `min_off`.
-  4. It returns the nearest deadline reported during evaluation.
-- `select` computes nothing. It wakes the loop on either an MQTT message or the timer.
+- `state` holds every input, latch and output value with the instant it last changed, plus the `since` instants. It is a value: `Step` returns a new one and never mutates its argument.
+- `Step` runs in this order (spine AD-3):
+  1. It expires latches.
+  2. It applies the message.
+  3. It evaluates derived states.
+  4. For each output, it keeps the first policy that applies, then honors `min_on` and `min_off`.
+  5. It computes the publications.
+  6. It returns the nearest deadline reported during evaluation, which is always strictly in the future.
+- `select` computes nothing. It wakes the loop on an MQTT message, a reconnect, or the timer.

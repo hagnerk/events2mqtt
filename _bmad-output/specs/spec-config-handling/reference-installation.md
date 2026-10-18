@@ -1,6 +1,6 @@
 # Reference Installation
 
-This is the acceptance target for the success signal. It is verified only with simulated data: scenarios under a simulated clock, and end-to-end runs against the dev Mosquitto broker. Device names and topics are illustrative and do not have to match a real installation. Its runnable version, with the test scenarios, is `doc/example.yml`. Both must stay consistent.
+This is the acceptance target for the success signal. It is verified only with simulated data: the reference test fixture replayed by `go test` under a simulated clock, and end-to-end runs against a Mosquitto broker. Device names and topics are illustrative and do not have to match a real installation. Its runnable version is `doc/example.yml`, and its scenarios live in the reference fixture `code/internal/scenario/testdata/reference.yaml`. All three must stay consistent.
 
 ## Hardware
 
@@ -32,7 +32,7 @@ policies:
 ```
 
 - `heat_demand` uses `any(...)` over the three valves, so one valve is enough.
-- `home_presence` uses `since_true_any` over the three motion sensors, with a 30-minute threshold.
+- `home_presence` is `since(any_motion, true) < duration("30m")`, where `any_motion` is `any(...)` over the three motion sensors.
 - `min_on` and `min_off` are both 5 minutes.
 - `frost_risk` uses `any(...)` over the three valves' `local_temperature < 7`. It has no hysteresis, so `min_on` and `min_off` are the only guard against cycling around the threshold.
 

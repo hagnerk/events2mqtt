@@ -10,7 +10,7 @@ To allow forcing it off, replace the latch with a three-value one (`auto`, `on`,
 
 ## Service restart
 
-Without persisted state, a restart returns inputs and latches to their initial state, so every switch reads `off`. `since_true_any` is also infinite until the first motion, so the boiler stays off until then. CAP-11 prevents this by restoring the persisted state. This behavior only remains when there is no persisted state, as on a first start or after the state file is lost.
+Without persisted state, a restart returns inputs and latches to their initial state, so every switch reads `off`. `since(any_motion, true)` is also infinite until the first motion, so the boiler stays off until then. CAP-11 prevents this by restoring the persisted state. This behavior only remains when there is no persisted state, as on a first start or after the state file is lost.
 
 ## Motion sensor delay
 
@@ -31,6 +31,14 @@ Neither is in v1. This is an accepted known risk.
 
 ## Daylight saving time
 
-Durations (`since_true`, `reset_after`, `min_on`, `min_off`) are counted on absolute instants, so DST does not affect them.
+Durations (`since`, `reset_after`, `min_on`, `min_off`) are counted on absolute instants, so DST does not affect them.
 
 Only the wall-clock bounds of `time_between` are affected. In Europe/Paris, 02:00–03:00 does not exist in spring and occurs twice in autumn. A bound in that hour would start at an undefined time, or make the range true twice. Validation therefore refuses such a bound.
+
+## Negations on a silent input
+
+Before its first value, an input is `nil`, and every comparison with it is false. So a negation is true: `not pir_kitchen` and `trv_office != "heat"` hold while the sensor has never reported. Write policies with this in mind, or test `== nil` explicitly.
+
+## Manual change on an observed actuator
+
+When an output is linked through `observed`, the engine cannot tell a lost command from someone pressing the device's own button. In both cases it publishes its last command again as soon as the device reports a different state. A manual override must therefore bypass the relay physically.

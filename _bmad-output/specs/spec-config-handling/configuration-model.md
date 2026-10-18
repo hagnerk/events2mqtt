@@ -1,6 +1,6 @@
 # Configuration Model
 
-The configuration has four concepts: inputs, derived states, latches and outputs. It also holds test scenarios. Identifiers are in English, as `CLAUDE.md` requires. The source study used French names, mapped in the last section.
+The configuration has four concepts: inputs, derived states, latches and outputs. It holds nothing else: an unknown top-level or nested key, such as `scenarios:`, refuses to start. Test scenarios live in Go test fixtures (see "Test fixtures"). Identifiers are in English, as `CLAUDE.md` requires. The source study used French names, mapped in the last section.
 
 ## Levels versus edges
 
@@ -24,9 +24,15 @@ inputs:
 ```
 
 - **At startup**, validation rejects a comparison with the wrong type (`trv_living_room_temp < "7"`) or with an undeclared value (`trv_living_room == "hot"`).
-- **At runtime**, a message whose field is missing or does not match the declaration is ignored. The input keeps its last valid value and a warning is logged.
+- **At runtime**, a message whose field is missing or does not match the declaration is ignored. The input keeps its last valid value and a warning is logged. `field` is a top-level key of the JSON payload.
+- **Before its first value**, an input is `nil`:
+  - `nil` is false in a boolean context;
+  - `<`, `<=`, `>` and `>=` with `nil` are false;
+  - `==` and `!=` compare normally, so `nil == "heat"` is false and `nil != "heat"` is true.
+  
+  `any(...)` is therefore true as soon as one valve reports `heat`, and `all(...)` stays false until every operand is true. An expression may test `== nil` explicitly. For example, `trv_office == "heat" || trv_office == nil` treats a silent valve as requesting heat.
 
-An input can also report an actuator's own state. Linking it to the output through `observed` makes reconciliation compare the desired state with this observed state (CAP-6). The syntax is `observed: <input name>` on the output.
+An input can also report an actuator's own state. Link it to the output with `observed: <input name>`; the input must be a string with `values` including `ON` and `OFF`. When that input reports a state different from the last command, the engine publishes the command again, once per report and without waiting for `min_on`/`min_off` (CAP-6).
 
 ## Derived states (`derived`) — CAP-3
 
@@ -34,11 +40,20 @@ An input can also report an actuator's own state. Linking it to the output throu
 derived:
   heat_demand: any(trv_living_room == "heat", trv_bedroom == "heat")
   cutoff_window: time_between("23:00", "06:00")
+  any_motion: any(pir_kitchen, pir_living_room, pir_entrance)
+  home_presence: since(any_motion, true) < duration("30m")
 ```
+
+A derived state may read another derived state. A cycle refuses to start.
 
 ## Latches (`latches`) — CAP-4
 
-A latch has a single syntax: named events (`events:`) and ordered transitions (`transitions:`), where the first match wins. `state_age` is the time elapsed since the latch's last transition.
+A latch has a single syntax: named events (`events:`) and ordered transitions (`transitions:`), where the first match wins.
+
+- **`state_age`:** the time elapsed since the latch's last transition. A transition to the same value counts as a transition.
+- **Reading a `when`:** a `when` may read `state_age`, inputs and other latches, but not derived states.
+- **`equals`:** compares the event field to a JSON string.
+- **Message handling:** a message that matches no event is ignored silently. A retained MQTT message never fires an event.
 
 A two-value switch is written as two transitions:
 
@@ -141,23 +156,39 @@ Each function that depends on time reports the next instant its value may change
 | `any(a, b, ...)` | True if at least one argument is true |
 | `all(a, b, ...)` | True if every argument is true |
 | `duration("30m")` | Builds a duration |
-| `since_true(x)` | 0 while `x` is true; otherwise the time since it went false, or infinite if it was never seen true |
-| `since_true_any(a, b, ...)` | Smallest `since_true` among the arguments |
+| `since(name, value)` | 0 while `name` equals `value`. Otherwise the time since it last stopped equalling it, or infinite if it never did. `name` is a declared input, derived state or latch. `value` is a bool, or a string from its `values`; numbers are refused. The result may only be compared (`<`, `<=`, `>`, `>=`) with a duration |
 | `time_between("23:00", "06:00")` | True if local time is in the range; handles ranges that cross midnight |
 | `sun_below_horizon(offset)` | True if the sun is below the horizon, with an optional offset; computed from the configured coordinates |
 
 Examples of reported deadlines:
 
 - `time_between("23:00","06:00")` evaluated at 21:14 returns false, with a deadline at 23:00.
-- `since_true(pir_kitchen) < duration("3m")`, after a motion that ended at 18:02, returns true with a deadline at 18:05.
+- `since(pir_kitchen, true) < duration("3m")`, after a motion that ended at 18:02, returns true with a deadline at 18:05.
+
+A former `since_true_any(a, b, c)` is written as a derived state `any(a, b, c)` read by `since(that_state, true)`.
 
 ## File layout — CAP-1
 
-The configuration is either one YAML file or a `conf.d/` directory with one file per room or domain (`heating.yaml`, `kitchen.yaml`), merged at load time.
+The configuration is either one YAML file or a `conf.d/` directory with one file per room or domain (`heating.yaml`, `kitchen.yaml`). The directory's `*.yaml` and `*.yml` files are merged at load time, in lexical order. Validation reports every error at once:
 
-## Scenarios (`scenarios`) — CAP-9
+```
+conf.d/heating.yaml:42: output "boiler", policy "night-cutoff": unknown reference "cutof_window"
+```
+
+## Test fixtures (Go tests, not configuration)
+
+Scenarios are YAML fixture files under `code/` testdata, replayed by `go test` under a simulated clock (`ARCHITECTURE-SPINE.md` AD-14). They are never part of a rule configuration. A fixture holds three sections:
+
+- `settings`;
+- `config`, either a path relative to the fixture or an inline configuration;
+- `scenarios`.
 
 ```yaml
+settings:
+  timezone: Europe/Paris
+  latitude: 48.58                        # only if the config uses sun_below_horizon
+  longitude: 7.75
+config: ../../../../doc/example.yml
 scenarios:
   - name: home empty for 30 minutes
     at: "2026-11-02T15:00:00"            # simulated local time at start
@@ -175,9 +206,10 @@ scenarios:
           boiler: OFF
 ```
 
-- `given` sets a value either directly, or as `{value, since}` to give the instant it was last set.
-- A `then` step may also carry `events`.
-- `doc/example.yml` holds the complete set of reference scenarios.
+- **`given`** sets a value either directly, or as `{value, since}` to give the instant it was last set. On a derived state, `{value, since}` seeds its `since` history, for example `any_motion: { value: false, since: "…" }`.
+- **A `then` step** first advances the clock to `at`, firing every deadline on the way. It then applies `set` as MQTT messages and plays `events` in order. It may also carry `events` of its own.
+- **`expect`** checks the state last commanded for each output.
+- **The reference fixture** runs `doc/example.yml` and holds the complete set of reference scenarios.
 
 ## `explain` output — CAP-8
 
@@ -188,6 +220,12 @@ boiler = OFF (current: OFF)
   [2] empty-home       not home_presence   -> (not evaluated)
   [3] valve-demand     heat_demand         -> (not evaluated, true)
 ```
+
+- **"current"** is the state last commanded.
+- **Later policies:** every policy is evaluated for the trace. Those after the deciding one show their value as not deciding.
+- **Holds:** a decision held back by `min_on`/`min_off` shows `held until <instant>`.
+- **Header:** `explain` and `status` show the effective time zone.
+- **Exit codes:** commands exit 0 on success, 1 on a validation or runtime error, and 2 on a usage error.
 
 ## Identifier mapping from the study
 

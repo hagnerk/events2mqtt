@@ -74,9 +74,11 @@ inputs:
 
 At startup, validation rejects a comparison with the wrong type or with an undeclared value (`trv_salon == "hot"`). At runtime, a message that does not match the declaration is ignored: the input keeps its last valid value and a warning is logged.
 
+Until its first message, an input is `nil` and every comparison with it is false. `any(...)` is therefore true as soon as one valve reports `heat`, while `all(...)` stays false until every valve does. A rule can test `== nil` explicitly when a silent sensor should count.
+
 ### Derived states (`derived`)
 
-Named, reusable expressions computed from inputs, latches and the current time. They keep policies readable.
+Named, reusable expressions computed from inputs, latches, other derived states and the current time. They keep policies readable.
 
 ```yaml
 derived:
@@ -118,7 +120,7 @@ This is why a button cannot be a derived state. If "short press" were a derived 
 
 #### Example: multi-press button with conditional transitions
 
-A latch can define transitions that depend on its current value and on how long it has been in that value. The engine exposes `state_age` in the context of each latch: the time elapsed since its last transition.
+A latch can define transitions that depend on its current value and on how long it has been in that value. The engine exposes `state_age` in the context of each latch: the time elapsed since its last transition. A transition's `when` may read `state_age`, inputs and latches, but not derived states.
 
 Desired behavior for a single push button:
 
@@ -204,14 +206,13 @@ An output can only be defined once across the whole configuration, which guarant
 | `any(a, b, ...)` | True if at least one argument is true |
 | `all(a, b, ...)` | True if all arguments are true |
 | `duration("30m")` | Builds a duration |
-| `since_true(x)` | 0 if `x` is currently true, otherwise time elapsed since it went back to false (infinite if never seen true) |
-| `since_true_any(a, b, ...)` | Smallest `since_true` among the arguments |
+| `since(name, value)` | 0 while the input, derived state or latch `name` equals `value`, otherwise time elapsed since it stopped equalling it (infinite if it never did); only comparable with a duration |
 | `time_between("23:00", "06:00")` | True if local time falls within the range (handles midnight crossing) |
 | `sun_below_horizon(offset)` | True if the sun is below the horizon, with an optional offset |
 
 ### File layout
 
-For a growing configuration, a `conf.d/` directory with one file per room or domain (`chauffage.yaml`, `cuisine.yaml`), merged at load time.
+For a growing configuration, a `conf.d/` directory with one file per room or domain (`chauffage.yaml`, `cuisine.yaml`), merged at load time. Every name is defined only once across all files, and an unknown key refuses to start.
 
 ## 5. Time handling
 
@@ -228,7 +229,7 @@ A full re-evaluation every minute. Simple and cheap (a few dozen policies evalua
 Each time-based function reports, when evaluated, the moment its value may change:
 
 - `time_between("23:00", "06:00")` evaluated at 9:14 PM returns `false` and the deadline 11:00 PM.
-- `since_true(pir_cuisine) < duration("3m")` after a motion ending at 6:02 PM returns `true` and the deadline 6:05 PM.
+- `since(pir_cuisine, true) < duration("3m")` after a motion ending at 6:02 PM returns `true` and the deadline 6:05 PM.
 
 The engine keeps the nearest deadline and schedules a wake-up at that moment. Benefits: precise transitions, no needless wake-ups, and natural support for timeouts (turning a lamp off 3 minutes after the last motion).
 
@@ -242,46 +243,49 @@ Computed locally from the coordinates set in environment variables, using the `g
 
 ```go
 for {
-    deadline := engine.Reconcile(state, clock.Now())
-    timer.Reset(time.Until(deadline))
-
     select {
     case msg := <-mqttCh:
-        state.Update(msg)
+        trigger = engine.Message(msg)
+    case <-reconnectCh:
+        trigger = engine.Reconnect()
     case <-timer.C:
-        // time reached a deadline, nothing to update
+        trigger = engine.Deadline()
     }
+
+    state, result = engine.Step(compiled, state, clock.Now(), trigger)
+    publish(result.Publications)
+    resetTimer(result.Deadline)
 }
 ```
 
 ### Role of `state`
 
-`state` represents the state of the inputs: the last value of each sensor and the value of each latch. It is the snapshot of the world the computation starts from. The state of the outputs is the result of the computation and is kept separately.
+`state` is the snapshot of the world the computation starts from: the last value of each sensor, the value of each latch, and the last command sent to each output. Only the loop holds it; `Step` is a pure function that returns a new one.
 
-### Role of `Reconcile`
+### Role of `Step`
 
 On each call:
 
-1. Evaluates derived states from `state` and the current time.
+1. Applies the message, if any, to inputs and latches, and evaluates derived states from `state` and the current time.
 2. For each output, walks through the policies in order and keeps the first one that applies.
 3. Compares the desired state to the current state and publishes only the differences (honoring `min_on` and `min_off`).
 4. Returns the nearest time deadline encountered during evaluation.
 
 ### Role of `select`
 
-It computes nothing: it waits for either an MQTT message (which updates `state`) or the timer expiring. In both cases, the loop starts over and `Reconcile` recomputes everything.
+It computes nothing: it waits for an MQTT message, a reconnection or the timer expiring. In every case, `Step` recomputes everything.
 
 ```
-Reconcile -> wait (MQTT or timer) -> optional update -> Reconcile -> ...
+wait (MQTT, reconnect or timer) -> Step -> publish, save, reset timer -> wait -> ...
 ```
 
 ### Observed output state
 
-An actuator that publishes its own state (the boiler relay on `zigbee2mqtt/relais_chaudiere`) can be declared as an input and linked to its output through `observed`. The engine then compares the desired state to the actually observed state. If someone presses the relay's physical button or a message is lost, the loop corrects itself.
+An actuator that publishes its own state (the boiler relay on `zigbee2mqtt/relais_chaudiere`) can be declared as an input and linked to its output through `observed`. When the relay reports a state different from the last command, the engine sends that command again, once per report. A lost message is corrected this way; a press on the relay's physical button is undone too, since the two cannot be told apart.
 
 ## 7. Complete annotated example
 
-The `doc/example.yml` file provided with this documentation contains a complete configuration and its test scenarios. Here is its logic.
+The `doc/example.yml` file provided with this documentation contains a complete configuration. Here is its logic.
 
 ### Hardware
 
@@ -308,7 +312,7 @@ policies:
 ```
 
 - `demande_chauffage` uses `any(...)`: a single valve requesting heat is enough. Replacing it with `all(...)` would require every valve to request heat at the same time.
-- `presence_appart` uses `since_true_any` over the three sensors with a 30-minute threshold.
+- `presence_appart` is `since(mouvement, true) < duration("30m")`, where `mouvement` is `any(...)` over the three sensors.
 - `min_on` and `min_off` set to 5 minutes protect the boiler against short cycling.
 - A frost-protection rule sits at the top of the list and overrides every shutdown: the boiler turns on when any valve's `local_temperature` is below 7 °C.
 
@@ -332,7 +336,7 @@ Shared between switch B and a night light: at night (starting 20 minutes before 
 
 ### Test scenarios
 
-The `scenarios` section of the file describes situations with a simulated clock: initial state (`given`), events (`events`), expected results (`expect`), then changes over time (`then`). They cover in particular the 11 PM shutdown, the shutdown after 30 minutes of absence, the night light turning off and switch B's action.
+The scenarios of this example are not part of the configuration: they live in a Go test fixture (`code/internal/scenario/testdata/reference.yaml`) replayed by `go test` with a simulated clock. Each describes an initial state (`given`), events (`events`), expected results (`expect`), then changes over time (`then`). They cover in particular the 11 PM shutdown, the shutdown after 30 minutes of absence, frost protection, the night light turning off and switch B's action.
 
 This example is verified only with simulated data: the scenarios above, and end-to-end runs against the development Mosquitto broker fed with simulated Zigbee2MQTT messages. It does not depend on any real installation.
 
@@ -340,7 +344,7 @@ This example is verified only with simulated data: the scenarios above, and end-
 
 ### Validation at startup
 
-Unknown references, inconsistent types, expressions that fail to compile, outputs defined twice: the service refuses to start rather than behave unexpectedly.
+Unknown keys or references, inconsistent types, expressions that fail to compile, names defined twice: the service refuses to start rather than behave unexpectedly, and lists every error at once with its file and line. `events2mqtt check` runs the same validation without starting the service.
 
 ### `explain` command
 
@@ -356,13 +360,15 @@ chaudiere = OFF (current: OFF)
 
 The same content is written to the logs every time an output changes state.
 
-### `test` command
+### `status` command
 
-Runs the scenarios with a simulated clock. Lets you modify a rule while checking that nothing else breaks.
+Lists every input, latch and output with its current value and the instant it last changed, plus every derived value, read from the state file without contacting the service.
+
+The service itself starts with `events2mqtt run`; `events2mqtt` alone only prints help.
 
 ### Dry-run mode
 
-Computes and logs decisions without publishing anything, to validate a new configuration alongside the current one.
+Computes and logs decisions without publishing anything or writing the state file, to validate a new configuration alongside the current one.
 
 ## 9. Behaviors to be aware of
 
@@ -372,7 +378,11 @@ If switch B is turned off at night right after motion in the kitchen, lamp 3 sta
 
 ### Service restart
 
-As long as no sensor has reported motion, `since_true_any` is infinite: the boiler stays off after a restart until the first motion. Persisting the state of inputs and latches to disk avoids this (and also avoids resetting every switch to `off`). The first version persists this state and restores it without any age limit: a restored value is the last known value, as if the service had never stopped.
+As long as no sensor has reported motion, `since(mouvement, true)` is infinite: the boiler stays off after a restart until the first motion. Persisting the state of inputs and latches to disk avoids this (and also avoids resetting every switch to `off`). The first version persists this state and restores it without any age limit: a restored value is the last known value, as if the service had never stopped.
+
+### Negations on a silent sensor
+
+A comparison with an input that never reported is false, so its negation is true: `not pir_cuisine` holds while the sensor has never spoken.
 
 ### Motion sensor delay
 
@@ -394,11 +404,11 @@ Never call `time.Now()` inside functions: pass the time through a `Clock` interf
 
 ### Time zone
 
-Explicitly load the time zone set in an environment variable, for example `time.LoadLocation("Europe/Paris")`, otherwise a container configured in UTC would shift every time range. Durations are counted on absolute instants and are not affected by daylight saving time. Only the wall-clock bounds of `time_between` are: the 02:00-03:00 range does not exist in spring and occurs twice in autumn, so validation refuses a bound within it.
+Load the time zone set in `EVENTS2MQTT_TIMEZONE`, or else the system time zone, but only if one is actually configured: an Alpine container without one would silently run in UTC and shift every time range, so the service refuses to start instead. The binary embeds the time zone database. Durations are counted on absolute instants and are not affected by daylight saving time. Only the wall-clock bounds of `time_between` are: the 02:00-03:00 range does not exist in spring and occurs twice in autumn, so validation refuses a bound within it.
 
 ### Go timer
 
-Since Go 1.23, `timer.Reset` is safe even if the timer expired without being read. The `go.mod` file must declare `go 1.23` or later. On earlier versions, drain the channel before `Reset` to avoid a spurious wake-up.
+Since Go 1.23, `timer.Reset` is safe even if the timer expired without being read. The `go.mod` file declares `go 1.26.0`, which the MQTT client and the linter require anyway.
 
 ### Dependency graph
 
@@ -417,11 +427,13 @@ Every software setting (broker host, port, credentials and other runtime setting
 | `EVENTS2MQTT_MQTT_USERNAME` | Broker user | none |
 | `EVENTS2MQTT_MQTT_PASSWORD` | Broker password | none |
 | `EVENTS2MQTT_MQTT_CLIENT_ID` | MQTT client identifier | `events2mqtt` |
-| `EVENTS2MQTT_TIMEZONE` | IANA time zone name, such as `Europe/Paris` | required |
+| `EVENTS2MQTT_TIMEZONE` | IANA time zone name, such as `Europe/Paris` | system time zone, if configured |
 | `EVENTS2MQTT_LATITUDE` | Latitude for sunrise and sunset | required if sun functions are used |
 | `EVENTS2MQTT_LONGITUDE` | Longitude for sunrise and sunset | required if sun functions are used |
 | `EVENTS2MQTT_DRY_RUN` | Compute and log decisions without publishing | `false` |
-| `EVENTS2MQTT_LOG_LEVEL` | `debug`, `info`, `warn` or `error` | `info` | The first version connects to the broker without TLS. When the connection drops, the engine reconnects automatically with backoff, subscribes again, then republishes the desired state of every output, since commands may have been lost during the outage.
+| `EVENTS2MQTT_LOG_LEVEL` | `debug`, `info`, `warn` or `error` | `info` |
+
+The first version connects to the broker without TLS. When the connection drops, the engine reconnects automatically with backoff, subscribes again, then republishes the desired state of every output, since commands may have been lost during the outage.
 
 ### Alternative to YAML
 

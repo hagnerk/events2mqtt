@@ -1,0 +1,96 @@
+# =============================================================================
+# reference.yaml - reference scenarios of the Events2mqtt rule engine
+#
+# Replayed by `go test` under a simulated clock (never by the binary). They
+# run the documented example configuration, doc/example.yml, and cover every
+# behavior of the reference installation.
+#
+#   settings  : time zone and coordinates the scenarios run with
+#   config    : the rule configuration, as a path relative to this file
+#   scenarios : given (initial values, or {value, since}), events (MQTT
+#               messages), expect (commanded output states), then (later
+#               steps: the clock advances to `at`, firing every deadline on
+#               the way, then `set` and `events` are applied)
+# =============================================================================
+
+settings:
+  timezone: Europe/Paris
+  latitude: 48.58          # Strasbourg, for sun_below_horizon
+  longitude: 7.75
+
+config: ../../../../doc/example.yml
+
+scenarios:
+  - name: a valve requests heat while someone is home, night cutoff at 23:00
+    at: "2026-11-02T19:00:00"
+    given:
+      trv_living_room: heat
+      trv_bedroom: idle
+      trv_office: idle
+      pir_living_room: true     # someone is moving, presence never expires
+    expect:
+      boiler: ON
+    then:
+      - at: "2026-11-02T23:00:00"
+        expect:
+          boiler: OFF           # decided by night-cutoff
+
+  - name: home empty for 30 minutes
+    at: "2026-11-02T15:00:00"
+    given:
+      trv_living_room: heat
+      pir_living_room: { value: false, since: "2026-11-02T14:40:00" }
+      any_motion: { value: false, since: "2026-11-02T14:40:00" }   # seeds since(any_motion, true)
+    expect:
+      boiler: ON
+    then:
+      - at: "2026-11-02T15:10:00"
+        expect:
+          boiler: OFF           # decided by empty-home
+
+  - name: frost protection overrides the night cutoff and the empty home
+    at: "2026-11-02T02:00:00"
+    given:
+      trv_living_room: idle
+      trv_living_room_temp: 12
+      trv_bedroom_temp: 12
+      trv_office_temp: 12
+    expect:
+      boiler: OFF
+    then:
+      - set: { trv_office_temp: 6.5 }
+        at: "2026-11-02T02:10:00"
+        expect:
+          boiler: ON            # decided by frost-protection
+
+  - name: night light at night, off after 3 minutes
+    at: "2026-11-02T22:00:00"
+    given:
+      pir_kitchen: true
+    expect:
+      kitchen_lamp_3: ON
+      kitchen_lamp_4: OFF
+    then:
+      - set: { pir_kitchen: false }
+        at: "2026-11-02T22:01:00"
+        expect:
+          kitchen_lamp_3: ON
+      - at: "2026-11-02T22:04:00"
+        expect:
+          kitchen_lamp_3: OFF
+
+  - name: no night light during the day
+    at: "2026-11-02T11:00:00"
+    given:
+      pir_kitchen: true
+    expect:
+      kitchen_lamp_3: OFF
+
+  - name: switch B turns lamps 3 and 4 on
+    at: "2026-11-02T11:00:00"
+    events:
+      - { topic: zigbee2mqtt/kitchen_switch_b, payload: { action: single } }
+    expect:
+      kitchen_lamp_1: OFF
+      kitchen_lamp_3: ON
+      kitchen_lamp_4: ON

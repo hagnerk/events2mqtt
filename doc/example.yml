@@ -16,10 +16,11 @@
 #   any(a, b, ...)                true if at least one argument is true
 #   all(a, b, ...)                true if every argument is true
 #   duration("30m")               a duration
-#   since_true(x)                 0 if x is true now, otherwise the time
-#                                 elapsed since x went back to false
-#                                 (infinite if x was never seen true)
-#   since_true_any(a, b, ...)     the smallest since_true among the arguments
+#   since(name, value)            0 while name equals value, otherwise the
+#                                 time elapsed since it stopped equalling it
+#                                 (infinite if it never did); name is an
+#                                 input, derived state or latch; the result
+#                                 can only be compared with a duration
 #   time_between("23:00","06:00") true if local time is within the range
 #                                 (handles midnight crossing)
 #   sun_below_horizon(offset)     true if the sun is below the horizon,
@@ -28,6 +29,12 @@
 #
 # Every time-based function reports to the engine the next instant its value
 # may change, which triggers a re-evaluation at the right moment.
+#
+# Until a sensor sends its first message, its input is nil: every comparison
+# with it is false, so any(...) is true as soon as one argument is true.
+#
+# This file holds rules only. Its test scenarios live in the Go test fixture
+# code/internal/scenario/testdata/reference.yaml.
 # =============================================================================
 
 # -----------------------------------------------------------------------------
@@ -102,14 +109,17 @@ derived:
   # Time range during which the boiler is always off
   cutoff_window: time_between("23:00", "06:00")
 
+  # A motion sensor currently detects someone
+  any_motion: any(pir_kitchen, pir_living_room, pir_entrance)
+
   # Someone moved in the home during the last 30 minutes
-  home_presence: since_true_any(pir_kitchen, pir_living_room, pir_entrance) < duration("30m")
+  home_presence: since(any_motion, true) < duration("30m")
 
   # It is night (from 20 min before sunset)
   night: sun_below_horizon("-20m")
 
   # Motion in the kitchen during the last 3 minutes
-  recent_kitchen_motion: since_true(pir_kitchen) < duration("3m")
+  recent_kitchen_motion: since(pir_kitchen, true) < duration("3m")
 
 # -----------------------------------------------------------------------------
 # Latches: turn presses (events) into states
@@ -159,7 +169,7 @@ outputs:
 
   boiler:
     topic: zigbee2mqtt/boiler_relay/set
-    observed: boiler_relay_state      # compared to the actual state, not the sent one
+    observed: boiler_relay_state      # a differing report re-sends the last command
     default: OFF
     min_on: 5m                        # protection against short cycling
     min_off: 5m
@@ -211,81 +221,3 @@ outputs:
       - name: switch-b
         when: kitchen_b == "on"
         state: ON
-
-# -----------------------------------------------------------------------------
-# Test scenarios (run by `events2mqtt test`, with a simulated clock)
-# -----------------------------------------------------------------------------
-scenarios:
-
-  - name: a valve requests heat while someone is home, night cutoff at 23:00
-    at: "2026-11-02T19:00:00"
-    given:
-      trv_living_room: heat
-      trv_bedroom: idle
-      trv_office: idle
-      pir_living_room: true     # someone is moving, presence never expires
-    expect:
-      boiler: ON
-    then:
-      - at: "2026-11-02T23:00:00"
-        expect:
-          boiler: OFF           # decided by night-cutoff
-
-  - name: home empty for 30 minutes
-    at: "2026-11-02T15:00:00"
-    given:
-      trv_living_room: heat
-      pir_living_room: { value: false, since: "2026-11-02T14:40:00" }
-    expect:
-      boiler: ON
-    then:
-      - at: "2026-11-02T15:10:00"
-        expect:
-          boiler: OFF           # decided by empty-home
-
-  - name: frost protection overrides the night cutoff and the empty home
-    at: "2026-11-02T02:00:00"
-    given:
-      trv_living_room: idle
-      trv_living_room_temp: 12
-      trv_bedroom_temp: 12
-      trv_office_temp: 12
-    expect:
-      boiler: OFF
-    then:
-      - set: { trv_office_temp: 6.5 }
-        at: "2026-11-02T02:10:00"
-        expect:
-          boiler: ON            # decided by frost-protection
-
-  - name: night light at night, off after 3 minutes
-    at: "2026-11-02T22:00:00"
-    given:
-      pir_kitchen: true
-    expect:
-      kitchen_lamp_3: ON
-      kitchen_lamp_4: OFF
-    then:
-      - set: { pir_kitchen: false }
-        at: "2026-11-02T22:01:00"
-        expect:
-          kitchen_lamp_3: ON
-      - at: "2026-11-02T22:04:00"
-        expect:
-          kitchen_lamp_3: OFF
-
-  - name: no night light during the day
-    at: "2026-11-02T11:00:00"
-    given:
-      pir_kitchen: true
-    expect:
-      kitchen_lamp_3: OFF
-
-  - name: switch B turns lamps 3 and 4 on
-    at: "2026-11-02T11:00:00"
-    events:
-      - { topic: zigbee2mqtt/kitchen_switch_b, payload: { action: single } }
-    expect:
-      kitchen_lamp_1: OFF
-      kitchen_lamp_3: ON
-      kitchen_lamp_4: ON
