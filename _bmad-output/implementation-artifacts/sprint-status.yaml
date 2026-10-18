@@ -1,0 +1,48 @@
+# STATUS DEFINITIONS:
+# ==================
+# Epic Status:
+#   - backlog: Epic not yet started
+#   - in-progress: Epic actively being worked on
+#   - done: All stories in epic completed
+
+# Story Status:
+#   - backlog: Story only exists in epic file
+#   - ready-for-dev: Story file created, ready for development
+#   - in-progress: Developer actively working on implementation
+#   - review: Implementation complete, ready for review
+#   - done: Story completed
+
+# Retrospective Status:
+#   - optional: Can be completed but not required
+#   - done: Retrospective has been completed
+
+# Action Item Status:
+#   - open: Committed during a retrospective, not yet addressed
+#   - in-progress: Actively being worked on
+#   - done: Completed
+
+# WORKFLOW NOTES:
+# ===============
+# - Epic transitions to 'in-progress' automatically when its first story starts (via build's sprint sync)
+# - Stories can be worked in parallel if team capacity allows
+# - Developer typically creates the next story after the previous one is 'done' to incorporate learnings
+# - Dev moves story to 'review', then runs code-review (fresh context, different LLM recommended)
+# - Retrospective appends its action items to action_items; the status view surfaces open ones
+generated: 10-18-2026 14:45
+last_updated: 10-18-2026 14:45
+project: Events2mqtt
+project_key: NOKEY
+tracking_system: file-system
+story_location: _bmad-output/implementation-artifacts
+development_status:
+  epic-1: backlog
+  1-1-bootstrap-the-go-module-cli-shell-settings-logger-and-clock: backlog
+  1-2-build-the-expression-environment-in-the-engine: backlog
+  1-3-load-and-validate-rules-and-add-the-check-command: backlog
+  1-4-implement-the-core-step-and-the-scenario-runner: backlog
+  1-5-add-latches: backlog
+  1-6-add-deadlines-min_on-min_off-holds-and-dst-refusals: backlog
+  1-7-persist-state-and-add-the-status-and-explain-commands: backlog
+  1-8-run-the-service-over-mqtt: backlog
+  1-9-ship-the-release-workflow-and-the-readme: backlog
+  epic-1-retrospective: optional
