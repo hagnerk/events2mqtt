@@ -29,7 +29,7 @@
 # - Dev moves story to 'review', then runs code-review (fresh context, different LLM recommended)
 # - Retrospective appends its action items to action_items; the status view surfaces open ones
 generated: 10-18-2026 14:45
-last_updated: 10-18-2026 17:15
+last_updated: 10-18-2026 17:39
 project: Events2mqtt
 project_key: NOKEY
 tracking_system: file-system
@@ -41,7 +41,7 @@ development_status:
   1-3-load-and-validate-rules-and-add-the-check-command: done
   1-4-implement-the-core-step-and-the-scenario-runner: done
   1-5-add-latches: done
-  1-6-add-deadlines-min_on-min_off-holds-and-dst-refusals: backlog
+  1-6-add-deadlines-min_on-min_off-holds-and-dst-refusals: done
   1-7-persist-state-and-add-the-status-and-explain-commands: backlog
   1-8-run-the-service-over-mqtt: backlog
   1-9-ship-the-release-workflow-and-the-readme: backlog
