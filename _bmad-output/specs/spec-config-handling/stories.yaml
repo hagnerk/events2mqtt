@@ -18,7 +18,7 @@
     sun_below_horizon) computing real values, the Elapsed operator overloads
     and the post-compile AST checks. Deadline reporting comes in story 6
     (AD-5, AD-6, AD-7).
-  spec_checkpoint: true
+  spec_checkpoint: false
   invoke_dev_with: >-
     Read SPEC.md and ARCHITECTURE-SPINE.md in
     _bmad-output/specs/spec-config-handling first. Commit on master. Update
@@ -44,7 +44,7 @@
     publications, observed re-assertion and the trace, plus engine.Restore and
     the internal/scenario fixture runner (CAP-2, CAP-3, CAP-5, CAP-6; AD-1 to
     AD-3, AD-8, AD-12, AD-14).
-  spec_checkpoint: true
+  spec_checkpoint: false
   invoke_dev_with: >-
     Read SPEC.md and ARCHITECTURE-SPINE.md in
     _bmad-output/specs/spec-config-handling first. Commit on master. Update
@@ -73,7 +73,7 @@
     overloads and latch reset_after, then min_on/min_off holds and the DST
     load-time refusals (CAP-5 holds, CAP-7; AD-4, AD-5). The reference
     fixture passes in full.
-  spec_checkpoint: true
+  spec_checkpoint: false
   invoke_dev_with: >-
     Read SPEC.md and ARCHITECTURE-SPINE.md in
     _bmad-output/specs/spec-config-handling first. Commit on master. Update
@@ -97,7 +97,7 @@
     Implement the service loop, the paho adapter, reconnection, dry-run,
     signal handling and events2mqtt run, plus the Mosquitto end-to-end test of
     the success signal (CAP-6, CAP-10, CAP-12; AD-2, AD-10, AD-14, AD-17).
-  spec_checkpoint: true
+  spec_checkpoint: false
   invoke_dev_with: >-
     Read SPEC.md and ARCHITECTURE-SPINE.md in
     _bmad-output/specs/spec-config-handling first. Commit on master. Update
