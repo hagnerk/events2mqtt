@@ -783,3 +783,40 @@ outputs:
 		t.Errorf("%v %v", res.Desired, res.Deadline)
 	}
 }
+
+const derivedOnlyConfig = `inputs:
+  pir: {topic: t/p, field: occ, type: bool}
+derived:
+  night: 'time_between("23:00", "06:00")'
+outputs:
+  lamp:
+    topic: t/lamp/set
+    default: OFF
+`
+
+func TestDerivedOnlyChangeSetsStateChanged(t *testing.T) {
+	c := loadCfg(t, derivedOnlyConfig, nil)
+	s, _ := engine.Step(c, fresh(t, c), t0, engine.Reconnect{})
+	s, res := engine.Step(c, s, t0.Add(time.Minute), engine.Deadline{})
+	if res.StateChanged {
+		t.Fatal("a Step with no change reports StateChanged")
+	}
+	_, res = engine.Step(c, s, time.Date(2026, 11, 2, 23, 30, 0, 0, zone), engine.Deadline{})
+	if res.Derived["night"] != true || len(res.Publications) != 0 || !res.StateChanged {
+		t.Errorf("night=%v publications=%d changed=%v", res.Derived["night"], len(res.Publications), res.StateChanged)
+	}
+}
+
+func TestNonFiniteDerivedIsNotExported(t *testing.T) {
+	c := loadCfg(t, `inputs:
+  a: {topic: t/a, field: v, type: number}
+derived:
+  ratio: a / 0
+outputs:
+  lamp: {topic: t/lamp/set, default: OFF}
+`, nil)
+	s, _ := engine.Step(c, fresh(t, c), t0, msg("t/a", `{"v":3}`))
+	if v, ok := engine.Export(s).Derived["ratio"]; ok {
+		t.Errorf("non-finite derived exported: %v", v)
+	}
+}

@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	paho "github.com/eclipse/paho.mqtt.golang"
 )
 
 func TestOptionsFollowTheAdapterContract(t *testing.T) {
@@ -30,7 +32,7 @@ func TestOptionsFollowTheAdapterContract(t *testing.T) {
 func TestDryRunDropsEveryPublication(t *testing.T) {
 	var logs bytes.Buffer
 	c := New(Config{DryRun: true, Log: slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))})
-	if err := c.Publish("t", []byte(`{"state":"ON"}`)); err != nil {
+	if err := c.Publish("t", []byte(`{"state":"ON"}`), func(error) { t.Error("done called in dry run") }); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(logs.String(), "dropped") {
@@ -40,7 +42,7 @@ func TestDryRunDropsEveryPublication(t *testing.T) {
 
 func TestPublishWhileDisconnectedIsDropped(t *testing.T) {
 	c := New(Config{})
-	if err := c.Publish("t", nil); !errors.Is(err, ErrNotConnected) {
+	if err := c.Publish("t", nil, func(error) { t.Error("done called") }); !errors.Is(err, ErrNotConnected) {
 		t.Errorf("before Connect: %v", err)
 	}
 }
@@ -61,5 +63,60 @@ func TestConnectFailsWhenTheBrokerRefuses(t *testing.T) {
 	}
 	if strings.Contains(logs.String(), "hunter2") {
 		t.Error("the password was logged")
+	}
+}
+
+// fakeToken is a SubscribeToken that has already completed.
+type fakeToken struct {
+	paho.Token
+	result map[string]byte
+	err    error
+}
+
+func (f fakeToken) WaitTimeout(time.Duration) bool { return true }
+func (f fakeToken) Error() error                   { return f.err }
+func (f fakeToken) Result() map[string]byte        { return f.result }
+
+type fakeSubscriber struct{ tok paho.Token }
+
+func (f fakeSubscriber) SubscribeMultiple(map[string]byte, paho.MessageHandler) paho.Token {
+	return f.tok
+}
+
+func TestSubscribeChecksTheSubackPerTopic(t *testing.T) {
+	topics := []string{"a", "b"}
+	err := subscribe(fakeSubscriber{fakeToken{result: map[string]byte{"a": 1, "b": 0x80}}}, topics)
+	if err == nil || err.Error() != "subscribe: the broker refused b" {
+		t.Fatalf("err = %v, want the broker refused b", err)
+	}
+	if err := subscribe(fakeSubscriber{fakeToken{result: map[string]byte{"a": 1, "b": 0}}}, topics); err != nil {
+		t.Errorf("granted QoS 0 and 1 refused: %v", err)
+	}
+	if err := subscribe(fakeSubscriber{fakeToken{err: errors.New("boom")}}, topics); err == nil {
+		t.Error("token error ignored")
+	}
+}
+
+// orderClient records the order of the calls made by OnConnect.
+type orderClient struct {
+	paho.Client
+	calls *[]string
+}
+
+func (o orderClient) SubscribeMultiple(map[string]byte, paho.MessageHandler) paho.Token {
+	*o.calls = append(*o.calls, "subscribe")
+	return fakeToken{result: map[string]byte{"a": 1}}
+}
+
+func TestOnConnectCallsOnConnectingBeforeSubscribing(t *testing.T) {
+	var calls []string
+	h := Handler{
+		OnConnecting: func() { calls = append(calls, "connecting") },
+		OnConnected:  func() { calls = append(calls, "connected") },
+	}
+	o := New(Config{}).options([]string{"a"}, h)
+	o.OnConnect(orderClient{calls: &calls})
+	if got := strings.Join(calls, ","); got != "connecting,subscribe,connected" {
+		t.Errorf("order = %s", got)
 	}
 }

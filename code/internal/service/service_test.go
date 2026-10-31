@@ -74,6 +74,9 @@ type fakeClient struct {
 	disconnected   int
 	savesAtConnect int
 	published      chan pub
+	dones          chan func(error)
+	attempts       int
+	manual         bool
 	store          *fakeStore
 }
 
@@ -85,18 +88,26 @@ func (f *fakeClient) Connect(topics []string, h mqtt.Handler) error {
 		return f.connectErr
 	}
 	f.handler = h
+	if f.manual {
+		return nil
+	}
+	h.OnConnecting()
 	h.OnConnected()
 	return nil
 }
 
-func (f *fakeClient) Publish(topic string, payload []byte) error {
+func (f *fakeClient) Publish(topic string, payload []byte, done func(error)) error {
 	f.mu.Lock()
+	f.attempts++
 	err := f.publishErr
 	f.mu.Unlock()
 	if err != nil {
 		return err
 	}
 	f.published <- pub{topic, string(payload)}
+	if done != nil {
+		f.dones <- done
+	}
 	return nil
 }
 
@@ -180,6 +191,7 @@ type options struct {
 	dryRun      bool
 	saveAtStart bool
 	connectErr  error
+	manual      bool
 }
 
 func compile(t *testing.T) *engine.Compiled {
@@ -203,7 +215,7 @@ func run(t *testing.T, o options) *harness {
 		t.Fatal(warns)
 	}
 	st := &fakeStore{}
-	client := &fakeClient{published: make(chan pub, 100), store: st, connectErr: o.connectErr}
+	client := &fakeClient{published: make(chan pub, 100), dones: make(chan func(error), 100), store: st, connectErr: o.connectErr, manual: o.manual}
 	logs := &lockedBuffer{}
 	h := &harness{t: t, client: client, store: st, clock: clock.NewForged(start), logs: logs, done: make(chan error, 1)}
 	log := slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{
@@ -331,7 +343,7 @@ func TestDeadlineReleasesAHold(t *testing.T) {
 func TestReconnectPublishesEveryOutputOnce(t *testing.T) {
 	h := run(t, options{})
 	h.expect(boilerOff, lightOff)
-	h.client.handler.OnConnected()
+	h.client.h().OnConnected()
 	h.expect(boilerOff, lightOff)
 	h.client.deliver("t/switch", `{"action":"single"}`, false)
 	h.expect(lightOn)
@@ -345,7 +357,7 @@ func TestOutageCommandsAreDropped(t *testing.T) {
 	waitFor(t, "the drop warning", func() bool { return strings.Contains(h.logs.String(), "dropped while disconnected") })
 	// The broker comes back: the Reconnect Step republishes the outputs.
 	h.client.setPublishErr(nil)
-	h.client.handler.OnConnected()
+	h.client.h().OnConnected()
 	h.expect(boilerOn, lightOff)
 }
 
@@ -499,5 +511,193 @@ func TestSignalDuringConnectStopsCleanly(t *testing.T) {
 	defer client.mu.Unlock()
 	if client.disconnected != 1 {
 		t.Errorf("Disconnect called %d times", client.disconnected)
+	}
+}
+
+func (h *harness) nextDone() func(error) {
+	h.t.Helper()
+	select {
+	case d := <-h.client.dones:
+		return d
+	case <-time.After(5 * time.Second):
+		h.t.Fatal("no publication awaiting its acknowledgement")
+		return nil
+	}
+}
+
+func (h *harness) waitDeadline(d time.Duration) {
+	h.t.Helper()
+	want := start.Add(d)
+	waitFor(h.t, "the retry deadline", func() bool {
+		at, ok := h.clock.NextDeadline()
+		return ok && at.Equal(want)
+	})
+}
+
+func (h *harness) attempts() int {
+	h.client.mu.Lock()
+	defer h.client.mu.Unlock()
+	return h.client.attempts
+}
+
+func TestRetainedMessageWaitsForTheReconnectStep(t *testing.T) {
+	h := run(t, options{manual: true})
+	waitFor(t, "Connect", func() bool { return h.client.h().OnMessage != nil })
+	hd := h.client.h()
+	hd.OnConnecting()
+	h.client.deliver("t/valve", `{"state":"heat"}`, true)
+	hd.OnConnected()
+	// Reconnect first (every output at its initial decision), then the message.
+	h.expect(boilerOff, lightOff, boilerOn)
+}
+
+func TestMessagesAfterOnConnectedKeepTheirOrder(t *testing.T) {
+	h := run(t, options{manual: true})
+	waitFor(t, "Connect", func() bool { return h.client.h().OnMessage != nil })
+	hd := h.client.h()
+	hd.OnConnecting()
+	h.client.deliver("t/valve", `{"state":"heat"}`, true)
+	hd.OnConnected()
+	h.client.deliver("t/switch", `{"action":"single"}`, false)
+	h.expect(boilerOff, lightOff, boilerOn, lightOn)
+}
+
+func TestAcknowledgedAfterOneRetry(t *testing.T) {
+	h := run(t, options{})
+	h.expect(boilerOff, lightOff)
+	h.nextDone()(nil) // boiler acknowledged
+	light := h.nextDone()
+	light(errors.New("timeout"))
+	h.waitDeadline(2 * time.Second)
+	h.clock.Advance(2 * time.Second)
+	h.expect(lightOff)
+	h.nextDone()(nil)
+	if n := h.attempts(); n != 3 {
+		t.Errorf("sends = %d, want 3", n)
+	}
+	if err := h.stop(); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(h.logs.String(), "level=ERROR") {
+		t.Errorf("error logged:\n%s", h.logs.String())
+	}
+	// The retry ran no Step and saved nothing: one save at the Reconnect, one at the stop.
+	if n := h.store.count(); n != 2 {
+		t.Errorf("saves = %d, want 2", n)
+	}
+}
+
+func TestGivesUpAfterFiveAttempts(t *testing.T) {
+	h := run(t, options{})
+	h.expect(boilerOff, lightOff)
+	h.nextDone()(nil)
+	fail := errors.New("timeout")
+	h.nextDone()(fail)
+	gaps := []time.Duration{2, 4, 8, 16}
+	var elapsed time.Duration
+	for i, g := range gaps {
+		elapsed += g * time.Second
+		h.waitDeadline(elapsed)
+		h.clock.Advance(g * time.Second)
+		h.expect(lightOff)
+		if i == len(gaps)-1 {
+			if strings.Contains(h.logs.String(), "level=ERROR") {
+				t.Fatal("gave up too early")
+			}
+		}
+		h.nextDone()(fail)
+	}
+	waitFor(t, "the error log", func() bool { return strings.Contains(h.logs.String(), "level=ERROR") })
+	if _, ok := h.clock.NextDeadline(); ok {
+		t.Error("a timer is still armed after giving up")
+	}
+	h.clock.Advance(time.Hour)
+	if err := h.stop(); err != nil {
+		t.Fatal(err)
+	}
+	if n := h.attempts(); n != 1+5 {
+		t.Errorf("sends = %d, want 6", n)
+	}
+	logs := h.logs.String()
+	if n := strings.Count(logs, "level=ERROR"); n != 1 {
+		t.Errorf("%d error logs, want 1:\n%s", n, logs)
+	}
+	for _, l := range strings.Split(logs, "\n") {
+		if strings.Contains(l, "level=ERROR") && (!strings.Contains(l, "output=light") || !strings.Contains(l, "t/light/set")) {
+			t.Errorf("error log lacks the output or topic: %s", l)
+		}
+	}
+}
+
+func TestDecisionChangeResetsTheCycle(t *testing.T) {
+	h := run(t, options{})
+	h.expect(boilerOff, lightOff)
+	h.nextDone()(nil)
+	stale := h.nextDone()
+	stale(errors.New("timeout")) // light OFF fails, retry pending at +2s
+	h.waitDeadline(2 * time.Second)
+	h.client.deliver("t/switch", `{"action":"single"}`, false)
+	h.expect(lightOn)
+	// The new command replaced the pending one: no retry of OFF is due.
+	waitFor(t, "the retry to be cancelled", func() bool {
+		_, ok := h.clock.NextDeadline()
+		return !ok
+	})
+	stale(errors.New("late")) // stale result, ignored
+	h.nextDone()(errors.New("timeout"))
+	h.waitDeadline(2 * time.Second) // the count restarted: the gap is 2 s again
+	h.clock.Advance(2 * time.Second)
+	h.expect(lightOn)
+}
+
+func TestNoRetryWhileDisconnected(t *testing.T) {
+	h := run(t, options{})
+	h.expect(boilerOff, lightOff)
+	h.nextDone()(nil)
+	h.nextDone()(errors.New("timeout"))
+	h.waitDeadline(2 * time.Second)
+	h.client.setPublishErr(mqtt.ErrNotConnected)
+	h.clock.Advance(2 * time.Second)
+	waitFor(t, "the drop warning", func() bool { return strings.Contains(h.logs.String(), "dropped while disconnected") })
+	if _, ok := h.clock.NextDeadline(); ok {
+		t.Error("a retry is still scheduled after an outage")
+	}
+	h.clock.Advance(time.Hour)
+	if len(h.client.published) != 0 {
+		t.Error("something was sent while disconnected")
+	}
+	// The Reconnect republishes.
+	h.client.setPublishErr(nil)
+	h.client.h().OnConnected()
+	h.expect(boilerOff, lightOff)
+}
+
+func TestNoRetryInDryRun(t *testing.T) {
+	h := run(t, options{dryRun: true})
+	h.expect(boilerOff, lightOff)
+	h.clock.Advance(time.Hour)
+	if len(h.client.dones) != 0 || h.attempts() != 2 {
+		t.Errorf("dry run tracked a delivery: %d dones, %d sends", len(h.client.dones), h.attempts())
+	}
+}
+
+func TestStaleResultAfterStopNeverBlocks(t *testing.T) {
+	h := run(t, options{})
+	h.expect(boilerOff, lightOff)
+	done := h.nextDone()
+	if err := h.stop(); err != nil {
+		t.Fatal(err)
+	}
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		for range 500 {
+			done(errors.New("late"))
+		}
+	}()
+	select {
+	case <-finished:
+	case <-time.After(5 * time.Second):
+		t.Fatal("a late result blocked")
 	}
 }

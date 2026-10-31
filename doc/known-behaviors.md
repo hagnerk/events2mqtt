@@ -12,7 +12,7 @@ The state file (`EVENTS2MQTT_STATE_FILE`) is restored at startup, as if the serv
 
 Without a state file, as on a first start or after the file is lost, inputs are `nil` and latches are at their `initial` value, so every switch reads its initial value. `since(x, true)` is infinite until `x` first becomes true.
 
-The `since` history of a derived state is not saved and cannot see a change that happens while the service is down.
+The `since` history of a derived state is saved like the others, together with the derived value. A derived value that changed while the service was down is recorded at the first evaluation after the restart, not at the instant of the change.
 
 ## Motion sensor delay
 
@@ -32,7 +32,7 @@ When an output is linked through `observed`, the engine cannot tell a lost comma
 
 ## Commands during a broker outage
 
-Commands decided while the broker is unreachable are dropped, not queued. On reconnection every output is published once, which brings the devices back in line with the current decision. A publish that fails while the connection is up is not retried before the next decision change, the next differing `observed` report or the next reconnection.
+Commands decided while the broker is unreachable are dropped, not queued. On reconnection every output is published once, which brings the devices back in line with the current decision. A publish that fails while the connection is up, or that the broker does not acknowledge, is retried after 2, 4, 8 and 16 seconds (5 attempts in all). Then the service logs one error naming the output and its topic and stops until the next decision change, the next differing `observed` report or the next reconnection. A retry is dropped if the connection is down, and never happens in dry-run.
 
 ## Output left ON when the service stops
 

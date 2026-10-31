@@ -409,3 +409,98 @@ func TestRetainedMessageFiresNoLatchEvent(t *testing.T) {
 		t.Errorf("lamp commands = %v, want %v (the retained press must not toggle the latch)", got, want)
 	}
 }
+
+// command is a payload seen on an output topic.
+type command struct{ topic, payload string }
+
+// A second client that takes over the service's client id makes the broker
+// drop the service. The service must reconnect, subscribe again and publish
+// every output exactly once (CAP-12, AD-10).
+func TestReconnectionResubscribesAndRepublishes(t *testing.T) {
+	s := settings(t, filepath.Join(t.TempDir(), "state.json"), false)
+	obs := newObserver(t, s)
+	watcher := paho.NewClient(paho.NewClientOptions().
+		AddBroker(fmt.Sprintf("tcp://%s:%d", s.MQTTHost, s.MQTTPort)).
+		SetClientID(s.MQTTClientID + "-watcher").
+		SetCleanSession(true))
+	if tok := watcher.Connect(); !tok.WaitTimeout(10*time.Second) || tok.Error() != nil {
+		t.Fatalf("watcher cannot connect: %v", tok.Error())
+	}
+	t.Cleanup(func() { watcher.Disconnect(100) })
+
+	commands := make(chan command, 100)
+	tok := watcher.Subscribe("zigbee2mqtt/+/set", 1, func(_ paho.Client, m paho.Message) {
+		commands <- command{m.Topic(), string(m.Payload())}
+	})
+	if !tok.WaitTimeout(10*time.Second) || tok.Error() != nil {
+		t.Fatalf("observer cannot subscribe: %v", tok.Error())
+	}
+
+	clk := clock.NewForged(time.Date(2026, 1, 15, 20, 0, 0, 0, s.Zone))
+	logs := &lockedBuffer{}
+	compiled, _, _ := startService(t, s, clk, logs)
+	outputs := len(compiled.Outputs())
+
+	// collect reads one command per output, checks that each appears once, then
+	// that nothing else follows.
+	collect := func(what string) {
+		t.Helper()
+		seen := map[string]int{}
+		limit := time.After(15 * time.Second)
+		for total := 0; total < outputs; total++ {
+			select {
+			case c := <-commands:
+				seen[c.topic]++
+			case <-limit:
+				t.Fatalf("%s: only %d of %d outputs published: %v", what, total, outputs, seen)
+			}
+		}
+		time.Sleep(500 * time.Millisecond)
+		for len(commands) > 0 {
+			seen[(<-commands).topic]++
+		}
+		if len(seen) != outputs {
+			t.Fatalf("%s: %d distinct topics, want %d: %v", what, len(seen), outputs, seen)
+		}
+		for topic, n := range seen {
+			if n != 1 {
+				t.Errorf("%s: %s published %d times, want once", what, topic, n)
+			}
+		}
+	}
+	collect("startup")
+
+	// Take over the client id, then leave.
+	opts := paho.NewClientOptions().
+		AddBroker(fmt.Sprintf("tcp://%s:%d", s.MQTTHost, s.MQTTPort)).
+		SetClientID(s.MQTTClientID).
+		SetCleanSession(true).
+		SetAutoReconnect(false)
+	usurper := paho.NewClient(opts)
+	if tok := usurper.Connect(); !tok.WaitTimeout(10*time.Second) || tok.Error() != nil {
+		t.Fatalf("second client cannot connect: %v", tok.Error())
+	}
+	usurper.Disconnect(100)
+
+	waitForLog(t, logs, "connection to the broker lost", 1)
+	waitForLog(t, logs, "subscribed, publishing every output once", 2)
+	collect("reconnection")
+
+	// The subscriptions are back: a press reaches the latch and the lamp.
+	obs.send("zigbee2mqtt/kitchen_switch_a", `{"action":"single"}`)
+	got := map[string]string{}
+	limit := time.After(10 * time.Second)
+	for len(got) < 2 {
+		select {
+		case c := <-commands:
+			got[c.topic] = c.payload
+		case <-limit:
+			t.Fatalf("commands after the press = %v: the service did not subscribe again", got)
+		}
+	}
+	for _, lamp := range []string{"kitchen_lamp_1", "kitchen_lamp_2"} {
+		if got["zigbee2mqtt/"+lamp+"/set"] != `{"state":"ON"}` {
+			t.Errorf("commands after the press = %v, want %s ON", got, lamp)
+		}
+	}
+}

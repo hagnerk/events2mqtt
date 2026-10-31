@@ -26,6 +26,9 @@ type Snapshot struct {
 	// Since maps a since(name, value) pair to the instant the item stopped
 	// equalling the value.
 	Since map[SinceKey]time.Time
+	// Derived maps each derived state to its last value: a bool, a finite
+	// float64 or a string. It carries no instant.
+	Derived map[string]any
 }
 
 // Warning reports an ignored message, a dropped snapshot entry or a runtime
@@ -56,7 +59,7 @@ type State struct {
 	latches map[string]Entry
 	outputs map[string]outputState
 	since   map[SinceKey]time.Time
-	// derived holds the last derived values; it is not persisted.
+	// derived holds the last derived values; Snapshot.Derived persists them.
 	derived map[string]any
 }
 
@@ -201,7 +204,38 @@ func Restore(c *Compiled, snap Snapshot) (State, []Warning) {
 			s.since[k] = conv(snap.Since[k])
 		}
 	}
+
+	derived := map[string]DerivedDef{}
+	for _, d := range c.derived {
+		derived[d.Name] = d
+	}
+	for _, name := range sortedKeys(snap.Derived) {
+		v := snap.Derived[name]
+		d, ok := derived[name]
+		switch {
+		case !ok:
+			warn(name, "dropped saved derived state: unknown name")
+		case !derivedMatchesKind(d.Expr.Kind, v):
+			warn(name, "dropped saved derived state: value %v is of the wrong type", v)
+		default:
+			s.derived[name] = v
+		}
+	}
 	return s, warns
+}
+
+// derivedMatchesKind reports whether v can be the value of a derived state of
+// kind k. A number is a finite float64.
+func derivedMatchesKind(k Kind, v any) bool {
+	switch x := v.(type) {
+	case bool:
+		return k == KindBool
+	case string:
+		return k == KindString
+	case float64:
+		return k == KindNumber && !math.IsNaN(x) && !math.IsInf(x, 0)
+	}
+	return false
 }
 
 func sortedKeys[V any](m map[string]V) []string {
@@ -274,6 +308,15 @@ func Export(s State) Snapshot {
 		Latches: map[string]Entry{},
 		Outputs: map[string]Entry{},
 		Since:   map[SinceKey]time.Time{},
+		Derived: map[string]any{},
+	}
+	for name, v := range s.derived {
+		if f, ok := v.(float64); ok && (math.IsNaN(f) || math.IsInf(f, 0)) {
+			continue
+		}
+		if v != nil {
+			snap.Derived[name] = v
+		}
 	}
 	for name, e := range s.inputs {
 		if e.Value != nil {
@@ -300,7 +343,8 @@ func Export(s State) Snapshot {
 func snapshotsEqual(a, b Snapshot) bool {
 	return entriesEqual(a.Inputs, b.Inputs) && entriesEqual(a.Latches, b.Latches) &&
 		entriesEqual(a.Outputs, b.Outputs) &&
-		maps.EqualFunc(a.Since, b.Since, func(x, y time.Time) bool { return x.Equal(y) })
+		maps.EqualFunc(a.Since, b.Since, func(x, y time.Time) bool { return x.Equal(y) }) &&
+		maps.Equal(a.Derived, b.Derived)
 }
 
 func entriesEqual(a, b map[string]Entry) bool {

@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"flag"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -40,6 +41,7 @@ func sample(z *time.Location) engine.Snapshot {
 			{Name: "trv_living", Value: "heat"}:   at.Add(-time.Hour),
 			{Name: "kitchen_level", Value: "off"}: at.Add(-time.Minute),
 		},
+		Derived: map[string]any{"kitchen_motion": true, "cold_hours": 3.5, "mode_name": "away"},
 	}
 }
 
@@ -86,6 +88,9 @@ func assertEqual(t *testing.T, got, want engine.Snapshot) {
 	cmpEntries("inputs", got.Inputs, want.Inputs)
 	cmpEntries("latches", got.Latches, want.Latches)
 	cmpEntries("outputs", got.Outputs, want.Outputs)
+	if !maps.Equal(got.Derived, want.Derived) {
+		t.Errorf("derived: got %v, want %v", got.Derived, want.Derived)
+	}
 	if len(got.Since) != len(want.Since) {
 		t.Errorf("since: got %v, want %v", got.Since, want.Since)
 	}
@@ -346,4 +351,43 @@ func TestFailedBackupAbortsSaveAndKeepsTheFile(t *testing.T) {
 
 func snapshotAtForTest(at time.Time) engine.Snapshot {
 	return engine.Snapshot{Outputs: map[string]engine.Entry{"boiler": {Value: "ON", ChangedAt: at}}}
+}
+
+func TestOldFileWithoutDerivedLoadsSilently(t *testing.T) {
+	data := `{"version":1,"inputs":{},"latches":{},"outputs":{},"since":[]}`
+	snap, warns := store.Unmarshal([]byte(data))
+	if len(warns) != 0 {
+		t.Fatalf("warnings: %v", warns)
+	}
+	if len(snap.Derived) != 0 {
+		t.Errorf("derived = %v", snap.Derived)
+	}
+}
+
+func TestMalformedEntriesWarnWithNonFileItems(t *testing.T) {
+	data := `{"version":1,"inputs":{},"latches":{},"outputs":{},
+"since":[5,{"name":"a","value":true,"at":"2026-10-18T22:01:00Z"}],
+"derived":[7,{"name":"d","value":null},{"name":"ok","value":true}]}`
+	snap, warns := store.Unmarshal([]byte(data))
+	if len(warns) != 3 {
+		t.Fatalf("warnings: %v", warns)
+	}
+	for _, w := range warns {
+		if w.Item == store.ItemFile {
+			t.Errorf("file-level item for %v", w)
+		}
+	}
+	if warns[0].Item != "since entry 1" || warns[1].Item != "derived entry 1" || warns[2].Item != "d" {
+		t.Errorf("items: %v", warns)
+	}
+	if len(snap.Since) != 1 || len(snap.Derived) != 1 || snap.Derived["ok"] != true {
+		t.Errorf("snapshot: %+v", snap)
+	}
+}
+
+func TestMarshalOfAnExportWithoutNonFiniteDerived(t *testing.T) {
+	snap := engine.Snapshot{Derived: map[string]any{"ok": 1.5}}
+	if _, err := store.Marshal(snap, nil); err != nil {
+		t.Fatal(err)
+	}
 }

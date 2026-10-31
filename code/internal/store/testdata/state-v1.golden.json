@@ -46,5 +46,19 @@
       "value": "heat",
       "at": "2026-10-18T21:01:00+02:00"
     }
+  ],
+  "derived": [
+    {
+      "name": "cold_hours",
+      "value": 3.5
+    },
+    {
+      "name": "kitchen_motion",
+      "value": true
+    },
+    {
+      "name": "mode_name",
+      "value": "away"
+    }
   ]
 }

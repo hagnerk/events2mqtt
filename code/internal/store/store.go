@@ -80,11 +80,17 @@ type dto struct {
 	Latches map[string]entryDTO `json:"latches"`
 	Outputs map[string]entryDTO `json:"outputs"`
 	Since   []sinceDTO          `json:"since"`
+	Derived []derivedDTO        `json:"derived"`
 }
 
 type entryDTO struct {
 	Value     any    `json:"value"`
 	ChangedAt string `json:"changed_at"`
+}
+
+type derivedDTO struct {
+	Name  string `json:"name"`
+	Value any    `json:"value"`
 }
 
 type sinceDTO struct {
@@ -112,7 +118,7 @@ func Marshal(snap engine.Snapshot, zone *time.Location) ([]byte, error) {
 		}
 		return out, nil
 	}
-	d := dto{Version: Version, Since: []sinceDTO{}}
+	d := dto{Version: Version, Since: []sinceDTO{}, Derived: []derivedDTO{}}
 	var err error
 	if d.Inputs, err = entries(snap.Inputs); err != nil {
 		return nil, fmt.Errorf("inputs: %w", err)
@@ -131,6 +137,13 @@ func Marshal(snap engine.Snapshot, zone *time.Location) ([]byte, error) {
 		}
 		d.Since = append(d.Since, sinceDTO{Name: k.Name, Value: k.Value, At: conv(at)})
 	}
+	for name, v := range snap.Derived {
+		if err := checkValue(v); err != nil {
+			return nil, fmt.Errorf("derived %s: %w", name, err)
+		}
+		d.Derived = append(d.Derived, derivedDTO{Name: name, Value: v})
+	}
+	slices.SortFunc(d.Derived, func(a, b derivedDTO) int { return cmp.Compare(a.Name, b.Name) })
 	slices.SortFunc(d.Since, func(a, b sinceDTO) int {
 		return cmp.Or(cmp.Compare(a.Name, b.Name), cmp.Compare(fmt.Sprintf("%T:%v", a.Value, a.Value), fmt.Sprintf("%T:%v", b.Value, b.Value)))
 	})
@@ -178,6 +191,7 @@ func decode(data []byte) (snap engine.Snapshot, warns []engine.Warning, foreign 
 		Latches map[string]json.RawMessage `json:"latches"`
 		Outputs map[string]json.RawMessage `json:"outputs"`
 		Since   []json.RawMessage          `json:"since"`
+		Derived []json.RawMessage          `json:"derived"`
 	}
 	if err := json.Unmarshal(data, &raw); err != nil {
 		warn(itemWarning, "unreadable, starting empty: %v", err)
@@ -218,11 +232,12 @@ func decode(data []byte) (snap engine.Snapshot, warns []engine.Warning, foreign 
 		Latches: entries("latch", raw.Latches),
 		Outputs: entries("output", raw.Outputs),
 		Since:   map[engine.SinceKey]time.Time{},
+		Derived: map[string]any{},
 	}
 	for i, msg := range raw.Since {
 		var s sinceDTO
 		if err := json.Unmarshal(msg, &s); err != nil {
-			warn(itemWarning, "dropped saved since entry %d: %v", i+1, err)
+			warn(fmt.Sprintf("since entry %d", i+1), "dropped saved since entry: %v", err)
 			continue
 		}
 		switch s.Value.(type) {
@@ -237,6 +252,18 @@ func decode(data []byte) (snap engine.Snapshot, warns []engine.Warning, foreign 
 			continue
 		}
 		snap.Since[engine.SinceKey{Name: s.Name, Value: s.Value}] = at
+	}
+	for i, msg := range raw.Derived {
+		var e derivedDTO
+		if err := json.Unmarshal(msg, &e); err != nil {
+			warn(fmt.Sprintf("derived entry %d", i+1), "dropped saved derived entry: %v", err)
+			continue
+		}
+		if err := checkValue(e.Value); err != nil {
+			warn(e.Name, "dropped saved derived state: %v", err)
+			continue
+		}
+		snap.Derived[e.Name] = e.Value
 	}
 	return snap, warns, ""
 }

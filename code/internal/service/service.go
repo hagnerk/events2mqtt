@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/hagnerk/events2mqtt/code/internal/clock"
@@ -19,12 +21,14 @@ import (
 
 // Client is the broker connection the loop needs; *mqtt.Client satisfies it.
 type Client interface {
-	// Connect connects, then subscribes to topics and calls h.OnConnected
-	// after every (re)connection.
+	// Connect connects, then on every (re)connection calls h.OnConnecting,
+	// subscribes to topics and calls h.OnConnected.
 	Connect(topics []string, h mqtt.Handler) error
-	// Publish sends a command. A command that cannot be sent is dropped and
-	// reported as an error.
-	Publish(topic string, payload []byte) error
+	// Publish sends a command without blocking. It returns
+	// mqtt.ErrNotConnected at once when the connection is down; otherwise it
+	// returns nil and calls done once, from another goroutine, with the
+	// outcome. In dry-run it returns nil and never calls done.
+	Publish(topic string, payload []byte, done func(error)) error
 	// Disconnect closes the connection cleanly.
 	Disconnect()
 }
@@ -52,6 +56,13 @@ type Service struct {
 	cfg   Config
 	log   *slog.Logger
 	state engine.State
+
+	// The fields below are owned by the loop goroutine; delivered and stopped
+	// are set by Run before it starts.
+	deliveries map[string]*delivery
+	seq        uint64
+	delivered  chan result
+	stopped    <-chan struct{}
 }
 
 // New returns a Service.
@@ -60,7 +71,7 @@ func New(cfg Config) *Service {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
-	return &Service{cfg: cfg, log: log, state: cfg.State}
+	return &Service{cfg: cfg, log: log, state: cfg.State, deliveries: map[string]*delivery{}}
 }
 
 // Topics returns every topic an input or a latch event reads, sorted and
@@ -89,31 +100,62 @@ func (s *Service) Run(ctx context.Context) error {
 		s.save()
 	}
 
-	messages := make(chan engine.Message, 256)
-	reconnected := make(chan struct{}, 1)
+	events := make(chan event, 256)
 	failures := make(chan error, 1)
 	stopped := make(chan struct{})
+	s.delivered = make(chan result, 64)
+	s.stopped = stopped
 
 	loopCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	loopDone := make(chan error, 1)
 	go func() {
 		defer close(stopped)
-		loopDone <- s.loop(loopCtx, messages, reconnected, failures)
+		loopDone <- s.loop(loopCtx, events, failures)
 	}()
 
+	// mu orders what reaches the loop. Between OnConnecting and OnConnected,
+	// messages are held; OnConnected sends the Reconnect event and then the
+	// held messages, so the loop runs the Reconnect Step of a connection
+	// before any message of it. Sending under mu keeps a later message from
+	// overtaking the flush.
+	var (
+		mu         sync.Mutex
+		connecting bool
+		held       []event
+	)
+	send := func(ev event) {
+		select {
+		case events <- ev:
+		case <-stopped:
+		}
+	}
 	handler := mqtt.Handler{
+		OnConnecting: func() {
+			mu.Lock()
+			defer mu.Unlock()
+			connecting = true
+			held = nil
+		},
 		OnMessage: func(topic string, payload []byte, retained bool) {
-			select {
-			case messages <- engine.Message{Topic: topic, Payload: payload, Retained: retained}:
-			case <-stopped:
+			ev := event{msg: engine.Message{Topic: topic, Payload: payload, Retained: retained}}
+			mu.Lock()
+			defer mu.Unlock()
+			if connecting {
+				held = append(held, ev)
+				return
 			}
+			send(ev)
 		},
 		OnConnected: func() {
-			select {
-			case reconnected <- struct{}{}:
-			default: // one is already pending; it covers this one
+			mu.Lock()
+			defer mu.Unlock()
+			connecting = false
+			send(event{reconnect: true})
+			for _, ev := range held {
+				send(ev)
 			}
+			held = nil
 		},
 		OnFatal: func(err error) {
 			select {
@@ -155,28 +197,171 @@ func (s *Service) Run(ctx context.Context) error {
 	return nil
 }
 
-// loop is the only goroutine that reads or replaces s.state.
-func (s *Service) loop(ctx context.Context, messages <-chan engine.Message, reconnected <-chan struct{}, failures <-chan error) error {
+// event is what the adapter hands to the loop, in order: a message or the
+// Reconnect of a connection.
+type event struct {
+	reconnect bool
+	msg       engine.Message
+}
+
+// result is the outcome of one send, reported by the adapter.
+type result struct {
+	output string
+	seq    uint64
+	err    error
+}
+
+// Retry policy for an unacknowledged command (AD-17): at most maxAttempts
+// sends in all, waiting retryBase, then twice as long, between them.
+const (
+	maxAttempts = 5
+	retryBase   = 2 * time.Second
+)
+
+// delivery is the delivery state of one output: the command being sent and how
+// many times it was. It is owned by the loop and never persisted.
+type delivery struct {
+	output  string
+	topic   string
+	payload []byte
+	// attempt counts the sends made.
+	attempt int
+	// seq identifies the publication; a result with another seq is stale.
+	seq uint64
+	// waiting is true while the next send is due at due.
+	waiting bool
+	due     time.Time
+}
+
+// loop is the only goroutine that reads or replaces s.state and s.deliveries.
+func (s *Service) loop(ctx context.Context, events <-chan event, failures <-chan error) error {
 	timer := s.cfg.Clock.NewTimer(time.Hour)
 	timer.Stop()
 	defer timer.Stop()
+	retry := s.cfg.Clock.NewTimer(time.Hour)
+	retry.Stop()
+	defer retry.Stop()
 
 	for {
-		var trigger engine.Trigger
 		select {
 		case <-ctx.Done():
 			return nil
 		case err := <-failures:
 			return err
-		case m := <-messages:
-			trigger = m
-		case <-reconnected:
-			s.log.Info("subscribed, publishing every output once")
-			trigger = engine.Reconnect{}
+		case ev := <-events:
+			if ev.reconnect {
+				s.log.Info("subscribed, publishing every output once")
+				s.step(engine.Reconnect{}, timer)
+			} else {
+				s.step(ev.msg, timer)
+			}
 		case <-timer.C():
-			trigger = engine.Deadline{}
+			s.step(engine.Deadline{}, timer)
+		case r := <-s.delivered:
+			s.onResult(r)
+		case <-retry.C():
+			s.resendDue()
 		}
-		s.step(trigger, timer)
+		s.armRetry(retry)
+	}
+}
+
+// armRetry points the retry timer at the earliest resend due, or stops it.
+func (s *Service) armRetry(retry clock.Timer) {
+	var next time.Time
+	for _, d := range s.deliveries {
+		if d.waiting && (next.IsZero() || d.due.Before(next)) {
+			next = d.due
+		}
+	}
+	if next.IsZero() {
+		retry.Stop()
+		return
+	}
+	retry.Reset(next.Sub(s.cfg.Clock.Now()))
+}
+
+// publish sends a command and, outside dry-run, tracks it until the broker
+// acknowledges it. It replaces the pending command of the output.
+func (s *Service) publish(p engine.Publication) {
+	if s.cfg.DryRun {
+		if err := s.cfg.Client.Publish(p.Topic, p.Payload, nil); err != nil {
+			s.log.Error("cannot publish", "output", p.Output, "error", err)
+			return
+		}
+		s.log.Debug("published", "output", p.Output, "topic", p.Topic, "state", p.State, "reason", p.Reason)
+		return
+	}
+	s.seq++
+	d := &delivery{output: p.Output, topic: p.Topic, payload: p.Payload, seq: s.seq}
+	s.deliveries[p.Output] = d
+	s.log.Debug("publishing", "output", p.Output, "topic", p.Topic, "state", p.State, "reason", p.Reason)
+	s.transmit(d)
+}
+
+// transmit makes one attempt to send d.
+func (s *Service) transmit(d *delivery) {
+	d.attempt++
+	d.waiting = false
+	output, seq := d.output, d.seq
+	err := s.cfg.Client.Publish(d.topic, d.payload, func(err error) {
+		select {
+		case s.delivered <- result{output: output, seq: seq, err: err}:
+		case <-s.stopped:
+		}
+	})
+	switch {
+	case errors.Is(err, mqtt.ErrNotConnected):
+		// No retry during an outage: the Reconnect that follows republishes.
+		s.log.Warn("command dropped while disconnected", "output", d.output, "topic", d.topic)
+		delete(s.deliveries, d.output)
+	case err != nil:
+		s.failed(d, err)
+	}
+}
+
+// onResult handles the acknowledgement or the failure of a send.
+func (s *Service) onResult(r result) {
+	d, ok := s.deliveries[r.output]
+	if !ok || d.seq != r.seq {
+		return // a result for a command that was replaced or is settled
+	}
+	if r.err != nil {
+		s.failed(d, r.err)
+		return
+	}
+	s.log.Debug("command acknowledged", "output", d.output, "topic", d.topic, "attempt", d.attempt)
+	delete(s.deliveries, d.output)
+}
+
+// failed records a failed attempt and schedules the next one, or gives up.
+func (s *Service) failed(d *delivery, err error) {
+	if d.attempt >= maxAttempts {
+		s.log.Error("giving up on a command the broker never acknowledged",
+			"output", d.output, "topic", d.topic, "attempts", d.attempt, "error", err)
+		delete(s.deliveries, d.output)
+		return
+	}
+	wait := retryBase << (d.attempt - 1)
+	s.log.Warn("command not acknowledged, will retry",
+		"output", d.output, "topic", d.topic, "attempt", d.attempt, "retry_in", wait, "error", err)
+	d.waiting = true
+	d.due = s.cfg.Clock.Now().Add(wait)
+}
+
+// resendDue sends again every command whose retry is due. It runs no Step and
+// saves nothing.
+func (s *Service) resendDue() {
+	now := s.cfg.Clock.Now()
+	var due []*delivery
+	for _, d := range s.deliveries {
+		if d.waiting && !d.due.After(now) {
+			due = append(due, d)
+		}
+	}
+	slices.SortFunc(due, func(a, b *delivery) int { return strings.Compare(a.output, b.output) })
+	for _, d := range due {
+		s.transmit(d)
 	}
 }
 
@@ -212,15 +397,7 @@ func (s *Service) step(trigger engine.Trigger, timer clock.Timer) {
 		s.save()
 	}
 	for _, p := range res.Publications {
-		if err := s.cfg.Client.Publish(p.Topic, p.Payload); err != nil {
-			if errors.Is(err, mqtt.ErrNotConnected) {
-				s.log.Warn("command dropped while disconnected", "output", p.Output, "state", p.State)
-				continue
-			}
-			s.log.Error("cannot publish", "output", p.Output, "error", err)
-			continue
-		}
-		s.log.Debug("published", "output", p.Output, "topic", p.Topic, "state", p.State, "reason", p.Reason)
+		s.publish(p)
 	}
 
 	if res.Deadline.IsZero() {

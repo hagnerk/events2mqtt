@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -53,6 +55,10 @@ type Config struct {
 type Handler struct {
 	// OnMessage receives every incoming message, unchanged.
 	OnMessage func(topic string, payload []byte, retained bool)
+	// OnConnecting is called first on every (re)connection, before the
+	// subscriptions are made, so before any retained message can arrive. Every
+	// OnMessage up to the matching OnConnected belongs to this connection.
+	OnConnecting func()
 	// OnConnected is called after every (re)connection, once the
 	// subscriptions are in place.
 	OnConnected func()
@@ -111,6 +117,9 @@ func (c *Client) options(topics []string, h Handler) *paho.ClientOptions {
 	})
 	opts.SetOnConnectHandler(func(cl paho.Client) {
 		c.log.Info("connected to the broker", "broker", net.JoinHostPort(c.cfg.Host, strconv.Itoa(c.cfg.Port)))
+		if h.OnConnecting != nil {
+			h.OnConnecting()
+		}
 		if err := subscribe(cl, topics); err != nil {
 			c.log.Error("cannot subscribe", "error", err)
 			if h.OnFatal != nil {
@@ -125,8 +134,26 @@ func (c *Client) options(topics []string, h Handler) *paho.ClientOptions {
 	return opts
 }
 
-// subscribe subscribes to every topic at QoS 1 and waits for the broker.
-func subscribe(cl paho.Client, topics []string) error {
+// subackRefused is the per-topic result of a refused subscription.
+const subackRefused = 0x80
+
+// subscribeToken is the token of SubscribeMultiple; paho's SubscribeToken
+// satisfies it.
+type subscribeToken interface {
+	paho.Token
+	Result() map[string]byte
+}
+
+var _ subscribeToken = (*paho.SubscribeToken)(nil)
+
+// subscriber is the part of paho.Client that subscribe uses.
+type subscriber interface {
+	SubscribeMultiple(filters map[string]byte, callback paho.MessageHandler) paho.Token
+}
+
+// subscribe subscribes to every topic at QoS 1 and waits for the broker. A
+// topic that the broker refuses in its SUBACK (0x80) is an error.
+func subscribe(cl subscriber, topics []string) error {
 	if len(topics) == 0 {
 		return nil
 	}
@@ -138,13 +165,30 @@ func subscribe(cl paho.Client, topics []string) error {
 	if !tok.WaitTimeout(subscribeTimeout) {
 		return fmt.Errorf("subscribe: no answer from the broker within %s", subscribeTimeout)
 	}
-	return tok.Error()
+	if err := tok.Error(); err != nil {
+		return err
+	}
+	st, ok := tok.(subscribeToken)
+	if !ok {
+		return nil
+	}
+	var refused []string
+	for topic, code := range st.Result() {
+		if code == subackRefused {
+			refused = append(refused, topic)
+		}
+	}
+	if len(refused) > 0 {
+		slices.Sort(refused)
+		return fmt.Errorf("subscribe: the broker refused %s", strings.Join(refused, ", "))
+	}
+	return nil
 }
 
 // Connect connects to the broker and returns once the first connection is up,
-// or fails after the connect timeout. paho's OnConnect subscribes to topics
-// and then calls h.OnConnected, on the first connection and on every
-// reconnection alike (AD-10).
+// or fails after the connect timeout. paho's OnConnect calls h.OnConnecting,
+// subscribes to topics and then calls h.OnConnected, on the first connection
+// and on every reconnection alike (AD-10).
 func (c *Client) Connect(topics []string, h Handler) error {
 	pc := paho.NewClient(c.options(topics, h))
 	c.mu.Lock()
@@ -166,11 +210,13 @@ func (c *Client) Connect(topics []string, h Handler) error {
 	return nil
 }
 
-// Publish sends a command at QoS 1 without the retain flag. It never blocks
-// for long: it waits for the acknowledgement at most publishTimeout. In dry
-// run it does nothing. While the connection is down it returns
-// ErrNotConnected and sends nothing.
-func (c *Client) Publish(topic string, payload []byte) error {
+// Publish sends a command at QoS 1 without the retain flag and never blocks.
+// While the connection is down it returns ErrNotConnected, synchronously, and
+// sends nothing. Otherwise it returns nil and calls done once, from another
+// goroutine, with nil when the broker acknowledged the command or with the
+// error: it waits at most publishTimeout for the PUBACK. In dry run it does
+// nothing, returns nil and never calls done.
+func (c *Client) Publish(topic string, payload []byte, done func(error)) error {
 	if c.cfg.DryRun {
 		c.log.Debug("dry run, publication dropped", "topic", topic, "payload", string(payload))
 		return nil
@@ -180,12 +226,18 @@ func (c *Client) Publish(topic string, payload []byte) error {
 		return ErrNotConnected
 	}
 	tok := pc.Publish(topic, QoS, false, payload)
-	if !tok.WaitTimeout(publishTimeout) {
-		return fmt.Errorf("publish to %s: not acknowledged within %s", topic, publishTimeout)
-	}
-	if err := tok.Error(); err != nil {
-		return fmt.Errorf("publish to %s: %w", topic, err)
-	}
+	go func() {
+		var err error
+		switch {
+		case !tok.WaitTimeout(publishTimeout):
+			err = fmt.Errorf("publish to %s: not acknowledged within %s", topic, publishTimeout)
+		case tok.Error() != nil:
+			err = fmt.Errorf("publish to %s: %w", topic, tok.Error())
+		}
+		if done != nil {
+			done(err)
+		}
+	}()
 	return nil
 }
 

@@ -136,3 +136,68 @@ func TestRestoreLatches(t *testing.T) {
 		t.Errorf("dropped latches must start at initial: %v", res.Desired)
 	}
 }
+
+func TestDerivedFlippedDuringDowntime(t *testing.T) {
+	c := load(t)
+	key := engine.SinceKey{Name: "motion", Value: true}
+	s, w := engine.Restore(c, engine.Snapshot{
+		Inputs:  map[string]engine.Entry{"pir": {Value: false, ChangedAt: t0.Add(-time.Hour)}},
+		Derived: map[string]any{"motion": true},
+	})
+	if len(w) != 0 {
+		t.Fatal(w)
+	}
+	s, _ = engine.Step(c, s, t0, engine.Reconnect{})
+	at, ok := engine.Export(s).Since[key]
+	if !ok || !at.Equal(t0) {
+		t.Errorf("since(motion, true) = %v, %v; want %v", at, ok, t0)
+	}
+}
+
+func TestDerivedMissingEntryIsNotAWarning(t *testing.T) {
+	c := load(t)
+	s, w := engine.Restore(c, engine.Snapshot{Inputs: map[string]engine.Entry{"pir": {Value: true, ChangedAt: t0}}})
+	if len(w) != 0 {
+		t.Fatal(w)
+	}
+	if len(engine.Export(s).Derived) != 0 {
+		t.Errorf("derived = %v", engine.Export(s).Derived)
+	}
+}
+
+func TestRestoreDropsBadDerived(t *testing.T) {
+	c := load(t)
+	s, w := engine.Restore(c, engine.Snapshot{Derived: map[string]any{
+		"ghost":    true,
+		"motion":   "yes",
+		"demand":   true,
+		"presence": 1.5,
+	}})
+	if len(w) != 3 {
+		t.Fatalf("%d warnings: %v", len(w), w)
+	}
+	got := engine.Export(s).Derived
+	if len(got) != 1 || got["demand"] != true {
+		t.Errorf("derived = %v", got)
+	}
+}
+
+func TestDerivedRoundTrip(t *testing.T) {
+	c := load(t)
+	snap := engine.Snapshot{
+		Inputs:  map[string]engine.Entry{"pir": {Value: true, ChangedAt: t0}},
+		Derived: map[string]any{"motion": true, "demand": false},
+	}
+	s, w := engine.Restore(c, snap)
+	if len(w) != 0 {
+		t.Fatal(w)
+	}
+	got := engine.Export(s)
+	if !reflect.DeepEqual(got.Derived, snap.Derived) {
+		t.Errorf("derived = %v, want %v", got.Derived, snap.Derived)
+	}
+	s2, _ := engine.Restore(c, got)
+	if !reflect.DeepEqual(engine.Export(s2).Derived, snap.Derived) {
+		t.Error("second round trip differs")
+	}
+}

@@ -410,3 +410,31 @@ func TestShutdownSignals(t *testing.T) {
 		}
 	}
 }
+
+func TestRunRewritesTheStateFileWhenAnEntryWasDropped(t *testing.T) {
+	old := brokerConnectTimeout
+	brokerConnectTimeout = 300 * time.Millisecond
+	t.Cleanup(func() { brokerConnectTimeout = old })
+
+	state := filepath.Join(t.TempDir(), "state.json")
+	bad := `{"version":1,"inputs":{},"latches":{},"outputs":{},"since":[5]}`
+	if err := os.WriteFile(state, []byte(bad), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	env := fullEnv()
+	env[config.EnvConfig] = writeConfig(t, validConfig)
+	env[config.EnvStateFile] = state
+	env[config.EnvMQTTHost] = "127.0.0.1"
+	env[config.EnvMQTTPort] = closedPort(t)
+	r := invoke(t, env, "run")
+	if r.code != exitError {
+		t.Fatalf("code=%d, want 1:\n%s", r.code, r.stderr)
+	}
+	data, err := os.ReadFile(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), `"since": []`) {
+		t.Errorf("the rewritten file still has a since entry:\n%s", data)
+	}
+}
