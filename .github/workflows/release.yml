@@ -49,11 +49,19 @@ jobs:
           go run honnef.co/go/tools/cmd/staticcheck@${STATICCHECK_VERSION} -tags integration ./...
 
       - name: Unit and scenario tests
-        run: go test -count=1 ./...
+        # -race needs cgo, which is enabled for the test steps only. The
+        # release builds stay CGO_ENABLED=0.
+        env:
+          CGO_ENABLED: "1"
+        run: go test -race -count=1 ./...
 
       - name: Integration tests
         # Starts the Mosquitto broker of code/test/docker-compose.yml with the
         # Docker available on the runner, runs the end-to-end test and stops it.
+        # -race needs cgo, enabled for the test steps only (release builds
+        # stay CGO_ENABLED=0).
+        env:
+          CGO_ENABLED: "1"
         run: sh test/run-integration-tests.sh
 
   release:
@@ -103,5 +111,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ github.ref_name }}
         run: |
+          set -eu
+          # Only a tag that is exactly vX.Y.Z is a full release. Any other tag
+          # (v0.9.0-rc.1, v1.0.0-beta, a mistyped v0.9.0rc1) is a pre-release.
+          if printf '%s\n' "$VERSION" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+            prerelease=
+          else
+            prerelease=--prerelease
+          fi
+          # $prerelease is intentionally unquoted: empty means no argument.
           gh release create "$VERSION" dist/*.tar.gz dist/checksums.txt \
-            --repo "$GITHUB_REPOSITORY" --title "$VERSION" --generate-notes
+            --repo "$GITHUB_REPOSITORY" --title "$VERSION" --generate-notes \
+            $prerelease

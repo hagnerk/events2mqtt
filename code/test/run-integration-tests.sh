@@ -4,7 +4,8 @@
 # Without EVENTS2MQTT_MQTT_HOST, the script starts the broker of
 # docker-compose.yml on localhost, waits until it is healthy, runs the tests
 # and tears the broker down. With EVENTS2MQTT_MQTT_HOST set, it uses that
-# broker (EVENTS2MQTT_MQTT_PORT, default 1883) and starts nothing.
+# broker (EVENTS2MQTT_MQTT_PORT, default 1883) and starts nothing. The tests
+# run with -race, which needs CGO_ENABLED=1 and a C compiler.
 set -eu
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -29,4 +30,4 @@ if [ -z "${EVENTS2MQTT_MQTT_HOST:-}" ]; then
 fi
 
 cd "$code"
-go test -tags integration -count=1 ./...
+go test -race -tags integration -count=1 ./...
