@@ -179,11 +179,12 @@ flowchart TD
     - `Inputs`, `Latches` and `Outputs` map each name to an `Entry{Value any, ChangedAt time.Time}`. A value is a `bool`, a finite `float64` or a `string`, never `nil`; an output's value is its commanded state. Callers convert every number to `float64` before building a `Snapshot`; any other numeric type reaching `Restore` is a bug, not a pruned entry.
     - `Since` maps a `SinceKey{Name string, Value any}` to its instant, where `Value` is only a `bool` or a `string`.
     - **Never-seen items:** `Export` omits an item whose value is `nil`. An absent entry restores as `nil` with no warning.
-    - **Not persisted:** every `State` field outside `Snapshot`, such as the AD-8 instant of an output's last publication, restores as its zero value. The round-trip test asserts `Export(Restore(c, s))` equals `s`.
+    - `Derived` maps each derived state's name to its last value (a `bool`, finite `float64` or `string`), with no instant. `Restore` seeds the derived values from it, so the first `Step` sees a transition that happened during the downtime and records it at that `Step`'s instant. A missing entry is seeded by evaluating the derived state at restore time, with no warning.
+    - **Not persisted:** every `State` field outside `Snapshot`, such as the AD-8 instant of an output's last publication and the delivery state of AD-17, restores as its zero value. The round-trip test asserts `Export(Restore(c, s))` equals `s`.
     - **Instants:** `Export` strips the monotonic reading (`Round(0)`), and `Restore` converts every instant to the configured zone (`In(zone)`). Instants are compared only with `Equal`, `Before`, `After` and `Sub`, never with `==` or as map keys.
     
     `engine.Export(State) Snapshot` produces it, and `engine.Restore` consumes it.
-  - **Schema:** `internal/store` owns a versioned DTO, covered by a golden-file test, and maps it to and from `engine.Snapshot`; `engine.State` has no JSON tags. The file holds a `version` field plus, for every input, latch and output, its value (the commanded state for outputs) and `changed_at`. It also holds every `since()` instant as an array of `{name, value, at}` entries, where `value` stays a JSON boolean or string; `Restore` drops a pair whose value type does not match the item. Instants are written in RFC 3339 with the configured zone's offset.
+  - **Schema:** `internal/store` owns a versioned DTO, covered by a golden-file test, and maps it to and from `engine.Snapshot`; `engine.State` has no JSON tags. The file holds a `version` field plus, for every input, latch and output, its value (the commanded state for outputs) and `changed_at`, and every derived state's value, as a `derived` array of `{name, value}`. It also holds every `since()` instant as an array of `{name, value, at}` entries, where `value` stays a JSON boolean or string; `Restore` drops a pair whose value type does not match the item. Instants are written in RFC 3339 with the configured zone's offset.
   - **Writes:** only `run` writes, from the loop, when `Result.StateChanged` is true, through temp file + fsync + atomic rename. Dry-run, `check`, `status` and `explain` never write.
   - **Restore:** `engine.Restore(compiled, Snapshot) (State, []Warning)` is the only validator and pruner, used by `run`, `status`, `explain` and the scenario runner, which builds its `Snapshot` from `given`. `store` alone handles the `version` field and an unreadable file. It drops each entry that no longer matches (unknown name, undeclared latch value, changed input type) with one warning each, and `run` saves right after restoring if anything was dropped. An unreadable or unknown-version file gives a warning and an empty start. Restored values have no age limit, and a latch whose `reset_after` elapsed during downtime expires on the first `Step` (AD-3).
 
@@ -193,7 +194,7 @@ flowchart TD
 - **Prevents:** first connect and reconnect diverging, and a lost final state.
 - **Rule:**
   - **Startup** runs in this order: read and validate settings, load and validate rules (refuse on error), restore the state, connect, subscribe, then a `Reconnect` Step.
-  - **(Re)connect:** the first connect and every reconnect take the same path. Paho's `OnConnect` subscribes, then enqueues the `Reconnect` trigger.
+  - **(Re)connect:** the first connect and every reconnect take the same path. Paho's `OnConnect` subscribes, then enqueues the `Reconnect` trigger. The loop processes no message of a connection before that connection's `Reconnect` `Step`, so a retained message never runs ahead of it. A topic that the broker refuses in its SUBACK (`0x80`) is a failed subscribe.
   - **During an outage:** inputs keep their values. Publications are dropped, with no offline queue; the next `Reconnect` restores the devices.
   - **On SIGTERM, SIGINT or SIGHUP:** finish the current `Step`, write the state, disconnect cleanly, exit 0. Nothing is published on stop.
 
@@ -258,10 +259,10 @@ flowchart TD
   - **Binary:** delivery is a statically linked binary (`CGO_ENABLED=0`, `-ldflags "-s -w -X main.Version=…"`), installed by dropping it into a Proxmox Alpine LXC. No Docker image is shipped, and `go install` is unsupported, since the module lives in `code/`.
   - **Workflow:** a tag-triggered GitHub Actions workflow, modelled on mqtt2bdd, runs the following gates, any failure blocking the release:
     - gofmt, `go vet` and staticcheck;
-    - unit tests and scenario tests;
-    - the integration script.
+    - unit tests and scenario tests, with `-race`;
+    - the integration script, with `-race`.
     
-    It then publishes `linux_amd64`, `linux_arm64`, `linux_armv7` and `darwin_arm64` archives with `checksums.txt`.
+    It then publishes `linux_amd64`, `linux_arm64`, `linux_armv7` and `darwin_arm64` archives with `checksums.txt`. A tag with a pre-release suffix (`vX.Y.Z-<suffix>`) is published as a GitHub pre-release.
 
 ### AD-16 — User documentation ships with the behavior
 
@@ -277,7 +278,7 @@ flowchart TD
 - **Prevents:** replayed button presses, stale queued commands, a blocked loop, and decoding split between adapter and engine.
 - **Rule:**
   - **Session:** QoS 1 for both subscriptions and commands, and commands are sent with `retain=false`. `CleanSession=true`, with `AutoReconnect` and `ConnectRetry` set explicitly.
-  - **Publishing:** a publish never blocks the loop; it uses `WaitTimeout`.
+  - **Publishing:** a publish never blocks the loop. The adapter returns at once, and the PUBACK or the failure comes back to the loop as an event. `internal/service` owns the delivery state of each output (not `engine`, not persisted). It resends an unacknowledged command on the loop timer with doubling backoff from 2 s, at most 5 attempts in all, then logs one error that names the output and its command topic. A new publication for the output (decision change, `observed` re-assertion, `Reconnect`) replaces the pending command and restarts the count. Retries never trigger a `Step`, are dropped during an outage (AD-10), and never happen in dry-run.
   - **Incoming messages:** the adapter forwards each message unchanged as (topic, payload, retained); the engine decodes the JSON. `field` is a top-level key.
   - **Retained messages:** they update inputs but never fire latch events.
   - **Mismatches:** for an input, a missing field, a wrong type, a non-finite number or an undeclared value logs a warning and the last value is kept. A message that matches no latch event is ignored silently, and `equals` compares a JSON string.
@@ -369,12 +370,12 @@ sequenceDiagram
 | CAP-3 derived states | `engine` | AD-3, AD-6, AD-7 |
 | CAP-4 latches | `engine` | AD-3, AD-4, AD-17 |
 | CAP-5 outputs, policies, `min_on`/`min_off` | `engine` | AD-3, AD-8 |
-| CAP-6 continuous reconciliation, `observed` | `engine`, `service` | AD-1, AD-2, AD-8 |
+| CAP-6 continuous reconciliation, `observed` | `engine`, `service` | AD-1, AD-2, AD-8, AD-17 |
 | CAP-7 time functions and deadlines | `engine`, `clock` | AD-4, AD-5, AD-11 |
 | CAP-8 `explain` and the change trace | `engine`, `cmd` | AD-12 |
 | CAP-9 | removed | AD-13, AD-14 |
 | CAP-10 dry-run | `service`, `mqtt` | AD-8, AD-9, AD-18 |
-| CAP-11 persistence | `store`, `engine`, `service` | AD-9 |
+| CAP-11 persistence | `store`, `engine`, `service` | AD-9, AD-10 |
 | CAP-12 reconnection | `mqtt`, `service` | AD-10, AD-17 |
 | Acceptance | `scenario`, `code/test` | AD-14 |
 | Delivery, docs, operations | CI, `doc/`, README | AD-15, AD-16, AD-18 |

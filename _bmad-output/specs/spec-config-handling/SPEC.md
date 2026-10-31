@@ -59,6 +59,7 @@ The owner of a Zigbee home wants a different engine. The home has radiator valve
   - **success:**
     - Re-evaluating with no change publishes nothing.
     - When an output is linked through `observed` to its actuator's reported state, a report that differs from the last command publishes that command again, once per report. This covers a lost command and a manual change on the device alike.
+    - A command the broker does not acknowledge is sent again with backoff, at most 5 attempts in all, then an error names the output and its command topic. A resend is not a decision change.
 - **CAP-7**
   - **intent:** Time-based expression functions report the instant their value may change, and the engine wakes up at the nearest such instant without polling. `since(name, value)` measures how long an input, derived state or latch has not had a value.
   - **success:**

@@ -113,3 +113,91 @@
   invoke_dev_with: >-
     Read SPEC.md and ARCHITECTURE-SPINE.md in
     _bmad-output/specs/spec-config-handling first. Commit on master.
+- id: "10"
+  title: Harden restart and reconnection, and retry unacknowledged publishes
+  description: >-
+    Epic 1 retrospective items A1, A2, A3, A4 and A10. Keep a derived state's
+    since() across a restart (persist derived values, run the Reconnect Step
+    before the connection's messages); count a dropped since entry so
+    SaveAtStart rewrites the file; treat a per-topic SUBACK refusal (0x80) as
+    a failed subscribe; add a reconnection integration test against Mosquitto;
+    publish asynchronously and resend an unacknowledged command with backoff,
+    at most 5 attempts, from the service (CAP-6, CAP-11, CAP-12; AD-9, AD-10,
+    AD-17).
+  acceptance:
+    - >-
+      A1 downtime path: a derived state that is true when the service stops
+      and false at restart records its stop instant at the first Step, so
+      since(x, true) is finite and counts from that Step. Tested at the engine
+      level and through store round-trip.
+    - >-
+      A1 retained path: a retained message delivered right after subscription
+      is processed only after the connection's Reconnect Step; a test drives
+      the race deterministically (no reliance on select ordering).
+    - >-
+      A1 compatibility: a state file without derived values restores without a
+      warning, and the store golden file covers the new field.
+    - >-
+      A1 docs: doc/configuration.md (the since() restart paragraph) describes
+      the fixed behavior.
+    - >-
+      A2: a malformed since entry dropped by the store sets SaveAtStart, and a
+      test fails when SaveAtStart is forced to false.
+    - >-
+      A3: a SUBACK carrying 0x80 for any topic is an error with the topic in
+      the message, handled like a failed subscribe; tested with a fake token.
+    - >-
+      A4: an integration test (integration tag) forces a disconnect by
+      connecting a second client with the same client id, then asserts the
+      resubscription (a new input message is processed) and exactly one
+      publication per output. It fails when OnConnect acts only on the first
+      connection.
+    - >-
+      A10: Publish returns without waiting; the PUBACK or the failure reaches
+      the loop as an event. An unacknowledged command is resent on the loop
+      timer with doubling backoff starting at 2 s, at most 5 attempts in all,
+      then one error log names the output and its topic. A decision change, an
+      observed re-assertion or a Reconnect replaces the pending command and
+      restarts the count. Retries never trigger a Step, never run while
+      disconnected, and never run in dry-run. Tests: acknowledged after a
+      retry, giving up after the cap, reset on a decision change.
+    - >-
+      A10 docs: README.md (Reconnection paragraph) and doc/known-behaviors.md
+      describe the bounded retry instead of "not retried".
+    - >-
+      go test -race ./... and the integration script pass.
+  invoke_dev_with: >-
+    Read SPEC.md, ARCHITECTURE-SPINE.md and
+    _bmad-output/implementation-artifacts/epic-1-retro-2026-10-19.md (F1–F5,
+    A1–A4, A10) first. Commit on master. Update doc/ or README.md for any
+    user-visible behavior this story delivers, in the same commit (AD-16).
+    Run the full review layer, and record baseline_revision, acceptance
+    criteria and the review log in the story artifact. Any deferral that
+    contradicts a CAP or an AD goes back to Kevin, not into a severity rating.
+- id: "11"
+  title: Race-test the release gates and publish pre-releases
+  description: >-
+    Epic 1 retrospective item A6. Add -race to the test gates of
+    .github/workflows/release.yml, and publish a tag with a pre-release
+    suffix as a GitHub pre-release (AD-15).
+  acceptance:
+    - >-
+      The gates job runs go test -race ./... (CGO enabled for that step only;
+      the release builds stay CGO_ENABLED=0), and the integration script runs
+      its Go tests with -race.
+    - >-
+      A tag of the form vX.Y.Z-<suffix> (for example v0.9.0-rc.1) is created
+      with gh release create --prerelease; a tag vX.Y.Z is a full release.
+    - >-
+      The workflow still parses, and README.md's Releases section mentions
+      pre-release tags.
+    - >-
+      Not verifiable locally: the workflow run itself, which Kevin covers in
+      A5.
+  invoke_dev_with: >-
+    Read SPEC.md, ARCHITECTURE-SPINE.md (AD-15) and
+    _bmad-output/implementation-artifacts/epic-1-retro-2026-10-19.md (F11,
+    F12, A6) first. Commit on master. Run the full review layer even though
+    the story is small: story 9 shipped this workflow without one. Record
+    baseline_revision, acceptance criteria and the review log in the story
+    artifact.
