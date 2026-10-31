@@ -29,7 +29,7 @@
 # - Dev moves story to 'review', then runs code-review (fresh context, different LLM recommended)
 # - Retrospective appends its action items to action_items; the status view surfaces open ones
 generated: 10-18-2026 14:45
-last_updated: 10-18-2026 18:20
+last_updated: 10-31-2026 14:35
 project: Events2mqtt
 project_key: NOKEY
 tracking_system: file-system
@@ -45,4 +45,79 @@ development_status:
   1-7-persist-state-and-add-the-status-and-explain-commands: done
   1-8-run-the-service-over-mqtt: done
   1-9-ship-the-release-workflow-and-the-readme: done
-  epic-1-retrospective: optional
+  epic-1-retrospective: done
+action_items:
+  - id: "epic-1-retro-item-1-a1-keep-a-derived-state-since-across-a-r"
+    epic: 1
+    action: "A1: keep a derived state since() across a restart (seed State.derived
+      in engine.Restore, run the Reconnect Step before consuming messages, test both
+      paths, correct doc/configuration.md:136)"
+    owner: "dev (story 1.10)"
+    status: open
+    ref: "_bmad-output/implementation-artifacts/epic-1-retro-2026-10-19.md"
+  - id: "epic-1-retro-item-2-a2-count-a-dropped-since-entry-as-droppe"
+    epic: 1
+    action: "A2: count a dropped since entry as dropped so SaveAtStart rewrites the
+      state file, with a test that kills the SaveAtStart false mutant"
+    owner: "dev (story 1.10)"
+    status: open
+    ref: "_bmad-output/implementation-artifacts/epic-1-retro-2026-10-19.md"
+  - id: "epic-1-retro-item-3-a3-check-subscribetoken-result-for-a-per"
+    epic: 1
+    action: "A3: check SubscribeToken.Result() for a per-topic 0x80 refusal and treat
+      it as an error"
+    owner: "dev (story 1.10)"
+    status: open
+    ref: "_bmad-output/implementation-artifacts/epic-1-retro-2026-10-19.md"
+  - id: "epic-1-retro-item-4-a4-add-a-reconnection-integration-test-a"
+    epic: 1
+    action: "A4: add a reconnection integration test against a real broker (forced
+      disconnect, resubscription, one publication per output)"
+    owner: "dev (story 1.10)"
+    status: open
+    ref: "_bmad-output/implementation-artifacts/epic-1-retro-2026-10-19.md"
+  - id: "epic-1-retro-item-5-a5-push-a-pre-release-tag-and-watch-ever"
+    epic: 1
+    action: "A5: push a pre-release tag and watch every gate of release.yml, and run
+      the docker compose branch of run-integration-tests.sh once, before v0.9"
+    owner: "Kevin"
+    status: open
+    ref: "_bmad-output/implementation-artifacts/epic-1-retro-2026-10-19.md"
+  - id: "epic-1-retro-item-6-a6-add-race-to-the-release-gates-and-pub"
+    epic: 1
+    action: "A6: add -race to the release gates and publish pre-release suffixed tags
+      as GitHub pre-releases"
+    owner: "dev (story 1.11)"
+    status: open
+    ref: "_bmad-output/implementation-artifacts/epic-1-retro-2026-10-19.md"
+  - id: "epic-1-retro-item-7-a7-block-a-story-from-going-done-without"
+    epic: 1
+    action: "A7: block a story from going done without its review layer and a complete
+      artifact (acceptance criteria, baseline_revision, review log), whatever its
+      type"
+    owner: "Kevin"
+    status: open
+    ref: "_bmad-output/implementation-artifacts/epic-1-retro-2026-10-19.md"
+  - id: "epic-1-retro-item-8-a8-route-to-a-human-any-deferral-that-co"
+    epic: 1
+    action: "A8: route to a human any deferral that contradicts a CAP success criterion
+      or an AD instead of letting the story agent rate it"
+    owner: "Kevin"
+    status: open
+    ref: "_bmad-output/implementation-artifacts/epic-1-retro-2026-10-19.md"
+  - id: "epic-1-retro-item-9-a9-reconcile-the-architecture-spine-with"
+    epic: 1
+    action: "A9: reconcile the architecture spine with the as-built (cmd imports internal/mqtt,
+      AD-4 env map with $ctx, AD-17 publish wait wording)"
+    owner: "Kevin"
+    status: open
+    ref: "_bmad-output/implementation-artifacts/epic-1-retro-2026-10-19.md"
+  - id: "epic-1-retro-item-10-a10-record-a-command-as-sent-only-once-i"
+    epic: 1
+    action: "A10: record a command as sent only once its PUBACK arrives; resend an
+      unacknowledged publish with backoff on the loop timer, at most 5 attempts, then
+      log an error naming the output and topic; a decision change, observed report
+      or reconnect starts a new cycle"
+    owner: "dev (story 1.10)"
+    status: open
+    ref: "_bmad-output/implementation-artifacts/epic-1-retro-2026-10-19.md"
