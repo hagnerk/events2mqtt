@@ -29,7 +29,7 @@
 # - Dev moves story to 'review', then runs code-review (fresh context, different LLM recommended)
 # - Retrospective appends its action items to action_items; the status view surfaces open ones
 generated: 10-18-2026 14:45
-last_updated: 11-01-2026 12:00
+last_updated: 11-01-2026 14:00
 project: Events2mqtt
 project_key: NOKEY
 tracking_system: file-system
@@ -47,7 +47,8 @@ development_status:
   1-9-ship-the-release-workflow-and-the-readme: done
   1-10-harden-restart-and-reconnection-and-retry-unacknowledged-publishes: done
   1-11-race-test-the-release-gates-and-publish-pre-releases: done
-  epic-1-retrospective: optional  # re-run after 1.10, 1.11 and A5 (verdict rejected on 2026-10-19)
+  1-12-keep-publishing-off-the-loop-when-the-broker-stops-reading: backlog
+  epic-1-retrospective: optional  # re-run after 1.10, 1.11, 1.12 and A5 (verdict rejected on 2026-10-19)
 action_items:
   - id: "epic-1-retro-item-1-a1-keep-a-derived-state-since-across-a-r"
     epic: 1
@@ -112,7 +113,7 @@ action_items:
     action: "A9: reconcile the architecture spine with the as-built (cmd imports internal/mqtt,
       AD-4 env map with $ctx; the AD-17 wording is settled by story 1.10)"
     owner: "Kevin"
-    status: in-progress  # AD-17 wording checked after story 1.10
+    status: in-progress  # AD-17 wording checked after story 1.12
     ref: "_bmad-output/implementation-artifacts/epic-1-retro-2026-10-19.md"
   - id: "epic-1-retro-item-10-a10-record-a-command-as-sent-only-once-i"
     epic: 1

@@ -201,3 +201,62 @@
     the story is small: story 9 shipped this workflow without one. Record
     baseline_revision, acceptance criteria and the review log in the story
     artifact.
+- id: "12"
+  title: Keep publishing off the loop when the broker stops reading
+  description: >-
+    AD-17 promises that a publish never blocks the loop, but paho v1.5.1's
+    Publish waits up to WriteTimeout (30 s by default) to hand the packet to
+    its outgoing goroutine (client.go:819-831), and the adapter calls it on
+    the loop's goroutine (internal/mqtt/mqtt.go:228). A broker that stays
+    connected but stops reading blocks the loop. Kevin's decision
+    (2026-11-01): a single sender goroutine in the adapter, fed by a buffered
+    queue; order preserved; a full queue is a failed attempt for the A10
+    retry; WriteTimeout set to publishTimeout (CAP-6, CAP-12; AD-10, AD-17).
+  acceptance:
+    - >-
+      Publish never calls paho on the caller's goroutine: it checks dry-run
+      and the connection, enqueues without blocking, and returns.
+      code/internal/mqtt/stall_test.go is committed and passes (no Publish
+      holds its caller more than 500 ms against a broker that stopped
+      reading).
+    - >-
+      One sender goroutine calls pc.Publish in queue order; waiting for the
+      PUBACK happens off the sender, so one unacknowledged command does not
+      delay the next. A test asserts that commands reach the broker in the
+      order Publish was called.
+    - >-
+      A full queue makes Publish return an error naming the topic (not
+      ErrNotConnected); the service counts it as a failed attempt and
+      retries it with the A10 backoff. Tested at the adapter (queue full
+      against a stalled broker) and at the service (the error schedules a
+      retry).
+    - >-
+      ClientOptions.WriteTimeout is publishTimeout. A command the sender
+      could not hand to paho within it reaches done as an error, and the
+      service retries it. The story records every other use of WriteTimeout
+      in paho v1.5.1 and confirms that none of them changes the connection
+      behavior.
+    - >-
+      When the connection is down at send time, the sender calls done with
+      ErrNotConnected, and the service drops the command with the existing
+      "command dropped while disconnected" warning, with no retry (AD-10).
+      Tested.
+    - >-
+      Disconnect stops the sender; a queued command is not sent and its done
+      is called with ErrNotConnected. Disconnect returns within its quiesce
+      time plus publishTimeout, even while the broker has stopped reading.
+      No goroutine outlives Disconnect (checked in the tests).
+    - >-
+      Dry-run is unchanged: nothing is queued and done is never called.
+    - >-
+      ARCHITECTURE-SPINE.md AD-17 reads as in the approved proposal of
+      2026-11-01.
+    - >-
+      go test -race ./... and the integration script pass.
+  invoke_dev_with: >-
+    Read SPEC.md, ARCHITECTURE-SPINE.md (AD-10, AD-17) and
+    _bmad-output/planning-artifacts/sprint-change-proposal-2026-11-01.md
+    first. Commit on master, including code/internal/mqtt/stall_test.go.
+    Run the full review layer, and record baseline_revision, acceptance
+    criteria and the review log in the story artifact. Any deferral that
+    contradicts a CAP or an AD goes back to Kevin, not into a severity rating.
