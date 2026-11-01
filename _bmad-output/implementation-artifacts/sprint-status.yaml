@@ -29,7 +29,7 @@
 # - Dev moves story to 'review', then runs code-review (fresh context, different LLM recommended)
 # - Retrospective appends its action items to action_items; the status view surfaces open ones
 generated: 10-18-2026 14:45
-last_updated: 11-01-2026 20:30
+last_updated: 11-01-2026 22:00
 project: Events2mqtt
 project_key: NOKEY
 tracking_system: file-system
@@ -48,7 +48,7 @@ development_status:
   1-10-harden-restart-and-reconnection-and-retry-unacknowledged-publishes: done
   1-11-race-test-the-release-gates-and-publish-pre-releases: done
   1-12-keep-publishing-off-the-loop-when-the-broker-stops-reading: done
-  1-13-keep-every-retry-within-its-connection-and-back-off-when-connections-flap: backlog
+  1-13-keep-every-retry-within-its-connection-and-back-off-when-connections-flap: done
   epic-1-retrospective: done      # re-run after 1.10, 1.11, 1.12 and A5 (verdict rejected on 2026-10-19)
 action_items:
   - id: "epic-1-retro-item-1-a1-keep-a-derived-state-since-across-a-r"
@@ -132,35 +132,35 @@ action_items:
       deliveries on OnConnecting and/or refuse Publish until OnConnected, so no retry
       crosses a reconnection (F-R2, F-R3)"
     owner: "Kevin (story), dev"
-    status: in-progress  # story 1.13 added on 2026-11-01; done with story 1.13
+    status: done  # story 1.13 (5a086d5, 6d22656): Publish gated on OnConnected, waiting deliveries of an older generation dropped, superseded callbacks ignored
     ref: "_bmad-output/implementation-artifacts/epic-1-retro-2026-11-01.md"
   - id: "epic-1-retro-item-12-b2-in-story-1-13-reset-the-reconnection"
     epic: 1
     action: "B2: in story 1.13, reset the reconnection backoff only after a minimum
       uptime, with a test where the broker drops right after SUBACK (F-R1)"
     owner: "dev (story 1.13)"
-    status: open
+    status: done  # story 1.13: backoff reset after 3 s of uptime (minUptime), TestBackoffGrowsWhileConnectionsDropRightAfterSuback
     ref: "_bmad-output/implementation-artifacts/epic-1-retro-2026-11-01.md"
   - id: "epic-1-retro-item-13-b3-in-story-1-13-add-the-two-missing-tes"
     epic: 1
     action: "B3: in story 1.13, add the two missing tests for held = nil in OnConnecting
       and the late-SUBACK lost check, each killing its mutant (F-R9)"
     owner: "dev (story 1.13)"
-    status: open
+    status: done  # story 1.13: TestHeldMessageOfASupersededConnectionIsNotReplayed and TestLateSubackOnALostConnectionIsNotConnected kill their mutants
     ref: "_bmad-output/implementation-artifacts/epic-1-retro-2026-11-01.md"
   - id: "epic-1-retro-item-14-b4-in-story-1-13-align-the-service-clien"
     epic: 1
     action: "B4: in story 1.13, align the service Client.Publish comment with the
       adapter ErrNotConnected contract (F-R8)"
     owner: "dev (story 1.13)"
-    status: open
+    status: done  # story 1.13: Client.Publish comment states the ErrNotConnected contract
     ref: "_bmad-output/implementation-artifacts/epic-1-retro-2026-11-01.md"
   - id: "epic-1-retro-item-15-b5-reconcile-the-spine-ad-17-backoff-res"
     epic: 1
     action: "B5: reconcile the spine: AD-17 backoff reset rule after B2, AD-9 missing
       derived entry wording"
     owner: "Kevin"
-    status: in-progress  # spine amended on 2026-11-01 (AD-9, AD-17); done when story 1.13 lands the reset rule
+    status: done  # AD-9 and AD-17 checked against story 1.13 as built (6d22656) on 2026-11-01
     ref: "_bmad-output/implementation-artifacts/epic-1-retro-2026-11-01.md"
   - id: "epic-1-retro-item-16-b6-build-overrides-a-redesign-decided-mi"
     epic: 1
