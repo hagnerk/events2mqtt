@@ -6,14 +6,21 @@ status: 'done'
 route: 'dispatch'
 review_loop_iteration: 0
 baseline_revision: '658dd0d7a2879d0264323fbf6239360bac9aaf8e'
-followup_review_recommended: true
+followup_review_recommended: false
 story_key: '1-13-keep-every-retry-within-its-connection-and-back-off-when-connections-flap'
 context:
   - '{project-root}/_bmad-output/specs/spec-config-handling/ARCHITECTURE-SPINE.md'
   - '{project-root}/_bmad-output/planning-artifacts/sprint-change-proposal-2026-11-01-story-1-13.md'
   - '{project-root}/_bmad-output/implementation-artifacts/epic-1-retro-2026-11-01.md'
 warnings: [oversized]
-deferred: []
+deferred:
+  - summary: >-
+      TestBackoffGrowsWhileConnectionsDropRightAfterSuback relies on a 100 ms sleep at the fake broker after the SUBACK for OnConnected to run before the drop, so it could fail intermittently under heavy load.
+    evidence: |-
+      Unverified (maybe-false). The test passed 40 runs under -race in the go container on 2026-11-01 (-count=10 of the package, then -count=30 of the test alone). What would settle it: a failure of the "generations 1 to 3 to reach OnConnected" guard in CI, or replacing the sleep with a channel that OnConnected(g) signals before the broker closes the connection.
+    location: >-
+      code/internal/mqtt/sender_test.go:1220
+    severity: medium (unverified)
 ---
 
 <intent-contract>
@@ -141,6 +148,51 @@ deferred: []
   - `[false]` `[reject]` (edge) transmit loads generation N, then N+1 reaches OnConnected before Publish locks, so a later retry is wrongly dropped — the OnConnected(N+1) event is already queued and its Reconnect Step replaces the delivery, so the dropped retry republishes anyway.
   - `[false]` `[reject]` (edge) the prescribed loss step is not exercised in AC3's test — duplicate claim of the intent-alignment and blind AC3 findings, patched there; as a separate claim it adds nothing (the loss step only changes what a Step published meanwhile, and none runs).
 
+### 2026-11-01 — Review pass
+Follow-up pass on the done story (diff from `658dd0d` to the working tree).
+- verdicts: 38 findings — high 0, medium 1, low 23, false 13, maybe-false 1
+- findings:
+  - `[low]` `[patch]` (verification-gap) the loss step of `TestRetryNeverCrossesAReconnection` sets the publish error and resets it with no Publish in between, so the earlier "reports the loss" patch had no effect. The code no longer matches the logged row, so this was verified again. It is grouped with IA5, B1 and E5. Mutant (a) is still killed by `attempts() == 2`, so this is a misleading test, not a missing check. Patch: the comment now says that nothing is published during the loss and that the loop sees the reconnection only through the generation OnConnecting(2) announces. The two calls stay, as the Tasks prescribe.
+  - `[false]` `[reject]` (intent-alignment) "never reaches the loop" is inferred from a downstream effect. Refuted: a generation-1 valve message reaching the loop publishes `boilerOn` before `lightOn`, and `expect` checks the exact sequence. The publication order is the outer surface the AC observes.
+  - `[false]` `[reject]` (intent-alignment) the "exactly one Reconnect" check is a snapshot taken right after `expect`. Refuted: the handler sends events under `mu` in call order, and `lightOn` comes from the last event sent, so a Reconnect caused by an earlier stale callback is published before it and breaks `expect`.
+  - `[low]` `[reject]` (intent-alignment) failed reconnection attempts consuming a generation has no test — carried: any strictly increasing numbering satisfies every consumer, so there is no named harm.
+  - `[low]` `[reject]` (intent-alignment) the gate mutant is killed by an adapter test rather than an AC3 seam test — carried: the gate lives in the adapter and the epoch in the service; each kills its own mutant.
+  - `[low]` `[patch]` (intent-alignment) the AC3 loss step is only nominal — grouped with the verification-gap row; same patch.
+  - `[false]` `[reject]` (intent-alignment) the state "OnConnected(2) called but its event not processed" is never tested directly. Refuted: the loop reads only the atomic generation, which OnConnecting(2) already wrote, so the two states are the same from the loop's side (Tasks, AC3 note).
+  - `[false]` `[reject]` (intent-alignment) `TestLateTimeoutOfASupersededConnectionIsNotRetried` goes beyond the intent. Refuted: it is an extra test of the same rule and changes no behavior.
+  - `[low]` `[reject]` (intent-alignment) the flapping broker drops 100 ms after SUBACK, not "right after". Without the delay, OnConnected might not run before the drop. 100 ms stays far under any minUptime, so the scenario the AC names is unchanged.
+  - `[low]` `[reject]` (intent-alignment) backoff growth is read from the log rather than measured. Grouped with B10: `reconnect` logs and arms its timer from the same `wait` variable on adjacent lines. Upper bounds on measured gaps were removed because they failed under `-race`.
+  - `[false]` `[reject]` (intent-alignment) the 10 min cap is not exercised at the `run` level. Refuted: `run` and `reconnect` take every growing delay from `nextWait`, and `TestNextWaitDoublesUpToTheCap` covers that function.
+  - `[medium]` `[patch]` (intent-alignment) the 3 s default is not exercised behaviorally — carried: the default was asserted in `TestOptionsFollowTheAdapterContract` in the earlier pass. No new action.
+  - `[low]` `[reject]` (intent-alignment) the late SUBACK is checked through `waitAfter`, not `run` — carried: `run` calls `waitAfter` with the same connection.
+  - `[false]` `[reject]` (intent-alignment) the `waitAfter` clause of the late-SUBACK test does not kill mutant (d). Refuted as a gap: mutant (d) is killed by the `called` and `connected` assertions of the same test, as recorded. The clause pins the AC's "backoff keeps growing" outcome, not the mutant.
+  - `[low]` `[reject]` (intent-alignment) OnConnected can still fire when `lose` runs between the `cn.lost` check and `connected.Store(true)` — carried: the gate then refuses, the backoff grows and the next generation republishes.
+  - `[false]` `[reject]` (intent-alignment) the doc rewording goes beyond one sentence — carried: AD-16 required it.
+  - `[false]` `[reject]` (intent-alignment) AC9 and AC10 appear only as claims. Refuted: this pass ran them again in the `go` container (see Auto Run Result), and the spine check is unchanged.
+  - `[low]` `[patch]` (intent-alignment) `lostGrace` as a field, the `after` attribute and `newConn` under `mu` go beyond the four pieces — carried: recorded as test-reliability deviations in the earlier pass. No new action.
+  - `[false]` `[reject]` (intent-alignment) the front-matter status reads `in-review` while sprint-status says done. Refuted: step 04 sets `in-review` for this follow-up pass and finalization restores `done`.
+  - `[low]` `[patch]` (blind) the loss step does nothing — grouped with the verification-gap row; same patch.
+  - `[false]` `[reject]` (blind) the front matter contradicts the done status, and done skips the recommended follow-up. Refuted: this is that follow-up review; the workflow allows done with a recommendation.
+  - `[low]` `[reject]` (blind) no test pins that uptime starts at OnConnected. The mutant that drops the `connectedAt` write is killed by the flapping test: the zero start gives a huge uptime, then `after=0s`. A mutant that moves the write to CONNACK differs only when the SUBACK takes longer than minUptime. That is rare, and the write sits next to `connected.Store(true)`, which the spec pins. A dedicated test would add a timing-heavy broker for no current defect.
+  - `[false]` `[reject]` (blind) the docs omit the retry drop at reconnection and the gate — carried: "sent but not yet acknowledged … never sent on the next connection" covers a waiting retry.
+  - `[low]` `[patch]` (blind) "dropped within 3 seconds" does not say from when. Patch: it now reads "within 3 seconds of completing its subscription" in `README.md` and `doc/known-behaviors.md`, and the AC8 phrase is kept.
+  - `[low]` `[reject]` (blind) a late timeout arms a retry and drops it 2 s later with the disconnect warning. The drop happens anyway, and the warning text is mandated (carried). Dropping it at once in `failed` adds a branch for a log-timing difference no user acts on.
+  - `[low]` `[reject]` (blind) three older reconnection tests reconnect on generation 1 again. They still check what they were written for (Reconnect republication, outage drop). The generation paths have their own tests. Switching them would require a settable generation in the fake, a rejected change (carried below).
+  - `[low]` `[reject]` (blind) `fakeClient.gen` cannot be set, and `Connect` hard-codes generation 1 — carried: a future misuse fails loudly.
+  - `[low]` `[reject]` (blind) the `minUptime` constant, field and parameter shadow each other, as do the `lostGrace` constant and field. The spec names the constant `minUptime`, and renaming it edits this build's spec. A wrong bare `minUptime` in `run` would also fail `TestFirstReconnectionAfterAHealthyConnectionIsImmediate` (it sets 50 ms and expects an immediate attempt).
+  - `[low]` `[reject]` (blind) the backoff oracle parses the text log and has no upper bound — grouped with IA9; same reason.
+  - `[false]` `[reject]` (blind) the `TestSupersededGenerationIsIgnored` snapshot check can pass too early — same refutation as IA2.
+  - `[low]` `[patch]` (blind) the `Handler.OnConnected` doc omits the Publish gate. Patch: a line now says that Publish accepts commands from OnConnected on and refuses them (`ErrNotConnected`) before.
+  - `[low]` `[patch]` (blind) the `delivery.gen` comment overstates what it records. Patch: it now reads "the latest generation announced by OnConnecting when the command was last transmitted".
+  - `[low]` `[patch]` (blind) the B5 note in `sprint-status.yaml` omits AD-10. Patch: it now reads "AD-9, AD-10 and AD-17 checked". AD-10 had been checked (Auto Run Result).
+  - `[false]` `[reject]` (edge) a blocking send in `connectAndWait` stalls OnConnect after 5 connections. Refuted: its four callers use `stalledBroker` or `recordingBroker`, each of which accepts a single connection, so OnConnected runs at most once against a buffer of 4.
+  - `[low]` `[reject]` (edge) `TestPublishIsRefusedUntilOnConnected` leaks the broker goroutine when it fails before `close(release)`. This happens only on an already failing test, and the goroutine ends with the test binary. The fix would add a `sync.Once` guard for a failure path.
+  - `[maybe-false]` `[defer]` (edge) the flapping test's 100 ms post-SUBACK sleep may not be enough under `-race` load, which would make it flaky. It is medium if true. The test passed 40 runs under `-race` in this pass. A CI failure of its OnConnected guard, or a channel signaled by OnConnected in place of the sleep, would settle it. Added to `deferred`.
+  - `[low]` `[reject]` (edge) `lose` can run between the `cn.lost` check and `connected.Store(true)` — carried, as IA14.
+  - `[low]` `[patch]` (edge) the AC3 loss step is a no-op — grouped with the verification-gap row; same patch.
+
+A8 check: no deferred or rejected finding leaves a CAP success criterion or an AD rule unmet. The deferral concerns test reliability only, and the rejected doc finding is covered by the existing AD-10/AD-17 wording.
+
 ## Design Notes
 
 Why the gate and the epoch are both needed (Kevin's decision): the gate alone leaves the window after OnConnected(2) in which a generation-1 delivery could still be resent, and the purge on OnConnecting alone leaves the window in which the loop's `select` runs `resendDue` before it reads the event. Together they close it with no timing assumption. Before OnConnected(2) the gate refuses the resend. After OnConnected(2), the atomic generation has already moved to 2, because OnConnecting(2) wrote it synchronously inside the paho callback, and `resendDue` drops the delivery.
@@ -205,3 +257,35 @@ Run summary (2026-11-01):
   - An OnConnected can still fire for a connection lost right after its `cn.lost` check (edge finding, rejected as low). The gate then refuses its Reconnect commands, which are dropped with the warning, and the next generation republishes.
   - Uptime is measured to the moment the loss is detected, so a silent socket death seen only at keepalive counts as uptime.
   - The `internal/mqtt` suite runs on real timings (about 200 s under `-count=10`).
+
+Follow-up review pass (2026-11-01):
+
+- **Change.** No production behavior change. Comment and documentation corrections only:
+  - the `Handler.OnConnected` doc states the Publish gate;
+  - the `delivery.gen` comment says what the field really records;
+  - the AC3 test's loss step is explained honestly;
+  - the reconnection sentence says the 3 seconds count from the completed subscription;
+  - the B5 note names AD-10.
+- **Files.**
+  - `code/internal/mqtt/mqtt.go`: `OnConnected` doc comment.
+  - `code/internal/service/service.go`: `delivery.gen` comment.
+  - `code/internal/service/service_test.go`: comment on the loss step of `TestRetryNeverCrossesAReconnection`.
+  - `README.md`, `doc/known-behaviors.md`: "within 3 seconds of completing its subscription".
+  - `_bmad-output/implementation-artifacts/sprint-status.yaml`: B5 note.
+- **Review.** Four layers (blind, edge-case, verification-gap, intent-alignment) reported 38 findings: high 0, medium 1, low 23, false 13, maybe-false 1.
+  - The verification-gap layer found no verification gap: it walked mutants (a) to (g) and six other regressions to the tests that kill them.
+  - Patched this pass, 5 entries, all low: the AC3 loss-step comment, the doc wording, the OnConnected doc, the `delivery.gen` comment, the B5 note.
+  - Deferred, 1: the flapping test's 100 ms post-SUBACK sleep, medium unverified.
+  - Rejected: every rejection is in the Review Triage Log with its reason. They are the 13 false findings, the carried rows, and the low findings whose fix adds guards or edits the spec.
+  - A8 checked: no deferral or rejection contradicts a CAP or an AD.
+- **Follow-up review recommended: false.** This is a follow-up pass and it patched no high entry: 0 high and 0 medium patched, 5 low patched. The work has converged.
+- **Verification (in the `go` container, patched tree).** All passed:
+  - `gofmt -l .` clean;
+  - `go vet ./...` ok;
+  - `go test -race ./...` all packages ok;
+  - `go test -race -count=10 ./internal/mqtt/ ./internal/service/` ok;
+  - `go test -race -count=30 -run TestBackoffGrowsWhileConnectionsDropRightAfterSuback ./internal/mqtt/` ok;
+  - `EVENTS2MQTT_MQTT_HOST=mosquitto ./test/run-integration-tests.sh` ok, e2e included.
+- **Residual risks.**
+  - The risks listed above are unchanged.
+  - The deferred flapping-test timing dependency passed 40 `-race` runs, but it is still a sleep, not a synchronization.

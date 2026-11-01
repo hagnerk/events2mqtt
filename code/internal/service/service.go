@@ -253,7 +253,8 @@ type delivery struct {
 	// waiting is true while the next send is due at due.
 	waiting bool
 	due     time.Time
-	// gen is the connection generation of the last send.
+	// gen is the latest generation announced by OnConnecting when the command
+	// was last transmitted.
 	gen uint64
 }
 

@@ -160,7 +160,7 @@ action_items:
     action: "B5: reconcile the spine: AD-17 backoff reset rule after B2, AD-9 missing
       derived entry wording"
     owner: "Kevin"
-    status: done  # AD-9 and AD-17 checked against story 1.13 as built (6d22656) on 2026-11-01
+    status: done  # AD-9, AD-10 and AD-17 checked against story 1.13 as built (6d22656) on 2026-11-01
     ref: "_bmad-output/implementation-artifacts/epic-1-retro-2026-11-01.md"
   - id: "epic-1-retro-item-16-b6-build-overrides-a-redesign-decided-mi"
     epic: 1

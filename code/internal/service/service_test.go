@@ -785,7 +785,10 @@ func TestRetryNeverCrossesAReconnection(t *testing.T) {
 	h.nextDone()(errors.New("timeout")) // light waits for a retry at +2 s
 	h.waitDeadline(2 * time.Second)
 	hd := h.client.h()
-	h.client.setPublishErr(mqtt.ErrNotConnected) // the loss
+	// The loss: Publish refuses commands while it lasts. Nothing is published
+	// meanwhile, so the loop sees the reconnection only through the generation
+	// that OnConnecting(2) announces.
+	h.client.setPublishErr(mqtt.ErrNotConnected)
 	h.client.setPublishErr(nil)
 	hd.OnConnecting(2)
 	h.clock.Advance(2 * time.Second)

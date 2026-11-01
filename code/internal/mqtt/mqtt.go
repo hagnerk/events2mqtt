@@ -77,7 +77,8 @@ type Handler struct {
 	// OnMessage up to the matching OnConnected belongs to this connection.
 	OnConnecting func(gen uint64)
 	// OnConnected is called after every (re)connection, once the
-	// subscriptions are in place.
+	// subscriptions are in place. Publish accepts commands from then on and
+	// refuses them (ErrNotConnected) before.
 	OnConnected func(gen uint64)
 	// OnFatal is called when the subscriptions cannot be made.
 	OnFatal func(err error)
