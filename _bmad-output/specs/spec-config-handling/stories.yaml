@@ -253,6 +253,14 @@
     - >-
       Dry-run is unchanged: nothing is queued and done is never called.
     - >-
+      A command handed to paho before a connection loss is never sent on a
+      later connection: paho's store keeps no outbound PUBLISH, so its
+      reconnection resume replays nothing (AD-10, AD-17; Kevin's decision,
+      2026-11-01). Tested with a broker that stalls its first connection and
+      records the PUBLISH packets of the second: none of the commands
+      published before the drop arrives, and the Reconnect republication
+      does. The story records the effect on paho's message identifiers.
+    - >-
       ARCHITECTURE-SPINE.md AD-17 reads as in the approved proposal of
       2026-11-01.
     - >-
