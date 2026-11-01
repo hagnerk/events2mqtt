@@ -81,10 +81,11 @@ action_items:
     ref: "_bmad-output/implementation-artifacts/epic-1-retro-2026-10-19.md"
   - id: "epic-1-retro-item-5-a5-push-a-pre-release-tag-and-watch-ever"
     epic: 1
-    action: "A5: push a pre-release tag and watch every gate of release.yml, and run
-      the docker compose branch of run-integration-tests.sh once, before v0.9"
+    action: "A5: push a pre-release tag and watch every gate of release.yml before v0.9;
+      its Integration tests gate runs the docker compose branch of
+      run-integration-tests.sh on the runner (tests never run on the host)"
     owner: "Kevin"
-    status: open
+    status: done  # v0.9.0-rc.1 published on 2026-11-01, every gate passed, integration tests included
     ref: "_bmad-output/implementation-artifacts/epic-1-retro-2026-10-19.md"
   - id: "epic-1-retro-item-6-a6-add-race-to-the-release-gates-and-pub"
     epic: 1
