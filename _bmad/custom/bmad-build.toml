@@ -1,12 +1,15 @@
 # Team overrides for bmad-build (Events2mqtt).
-# Origin: epic 1 retrospective, action items A7 and A8
-# (_bmad-output/implementation-artifacts/epic-1-retro-2026-10-19.md).
+# Origin: epic 1 retrospectives, action items A7 and A8
+# (_bmad-output/implementation-artifacts/epic-1-retro-2026-10-19.md)
+# and B6 (_bmad-output/implementation-artifacts/epic-1-retro-2026-11-01.md).
 
 [workflow]
 
 persistent_facts = [
   "A7: an epic story (story_key is set) never takes the oneshot route, and its review step runs every configured review layer, whatever the story type or what it touches.",
   "A8: before you route any review finding to `defer` or `reject`, check it against the CAP success criteria in {project-root}/_bmad-output/specs/spec-config-handling/SPEC.md and the AD rules in {project-root}/_bmad-output/specs/spec-config-handling/ARCHITECTURE-SPINE.md. If leaving it unfixed means a CAP criterion or an AD rule does not hold (even partially, even if documented), do not rate it yourself: stop, quote the criterion or rule, and ask the user to choose between fixing it now, amending the CAP or AD, or accepting a documented gap.",
+  "B6 (redesign): when a human decision changes a story's approach instead of fixing a defect in it (for example it replaces a component's design, lifecycle or retry model), do not patch the redesign into the current story. Stop, tell the user the story has turned into a redesign, and propose a new story for it, with its own intent, spec and full review. The current story then keeps its original scope or closes as superseded. Continue in place only if the user explicitly says so, and record that decision in the Spec Change Log.",
+  "B6 (fenced seam): the story's `Never:` list limits what the change may modify, not what the review may examine. When the change interacts with state or behavior that the Never list fences off (for example another story's retry policy or delivery state), every review layer must still cover that seam: pass the fenced state to the reviewers as context and ask how the change affects it. A defect found there is a valid finding. If fixing it would cross the Never list, do not drop it or defer it yourself: quote the Never item and ask the user to choose between widening this story, opening a new story, or accepting a documented gap.",
 ]
 
 on_complete = """

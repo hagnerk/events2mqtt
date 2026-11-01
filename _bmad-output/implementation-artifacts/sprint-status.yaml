@@ -168,7 +168,7 @@ action_items:
       a story fencing state its change interacts with still reviews that seam (P-R2,
       P-R3)"
     owner: "Kevin"
-    status: open
+    status: done  # added to _bmad/custom/bmad-build.toml and bmad-build-auto.toml as two persistent_facts: "B6 (redesign)" and "B6 (fenced seam)"
     ref: "_bmad-output/implementation-artifacts/epic-1-retro-2026-11-01.md"
   - id: "epic-1-retro-item-17-b7-refresh-the-mosquitto-dev-container-s"
     epic: 1

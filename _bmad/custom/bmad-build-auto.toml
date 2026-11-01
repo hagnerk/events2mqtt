@@ -1,12 +1,15 @@
 # Team overrides for bmad-build-auto (Events2mqtt).
-# Origin: epic 1 retrospective, action items A7 and A8
-# (_bmad-output/implementation-artifacts/epic-1-retro-2026-10-19.md).
+# Origin: epic 1 retrospectives, action items A7 and A8
+# (_bmad-output/implementation-artifacts/epic-1-retro-2026-10-19.md)
+# and B6 (_bmad-output/implementation-artifacts/epic-1-retro-2026-11-01.md).
 
 [workflow]
 
 persistent_facts = [
   "A7: review is mandatory for every story, whatever its type (feature, bugfix, refactor, chore) and whatever it touches (code, CI workflows, release scripts, documentation). Step 04 runs every configured review layer. A story never skips review because it looks small or non-code.",
   "A8: a deferral that contradicts the spec is not yours to rate. Before you route any review finding to `defer` or `reject`, check it against the success criteria of every CAP in {project-root}/_bmad-output/specs/spec-config-handling/SPEC.md and the rules of every AD in {project-root}/_bmad-output/specs/spec-config-handling/ARCHITECTURE-SPINE.md. If the finding, left unfixed, means a CAP success criterion or an AD rule does not hold (even partially, even for one trigger out of several, even if the gap is documented), do not defer it, reject it or give it a severity. Record it in the Review Triage Log with the route `human`, then HALT with status `blocked` and blocking condition `deferral contradicts <CAP-n|AD-n>: needs a human decision`. Under `## Auto Run Result`, write the finding, the criterion or rule it contradicts (quoted), every trigger you know of, and the options: fix in this story, amend the CAP or AD, or accept a documented gap.",
+  "B6 (redesign): if a review finding, a bad_spec loopback or a human decision recorded in the Spec Change Log would change the story's approach instead of fixing a defect in it (for example it replaces a component's design, lifecycle or retry model), do not amend the spec and re-derive the code in place. Append the triage-log entry for this pass, then HALT with status `blocked` and blocking condition `redesign needed: give it its own story`. Under `## Auto Run Result`, describe the proposed redesign, why the current approach fails, and the findings that led there.",
+  "B6 (fenced seam): the story's `Never:` list limits what the change may modify, not what the review may examine. When the change interacts with state or behavior that the Never list fences off (for example another story's retry policy or delivery state), every review layer must still cover that seam: pass the fenced state to the reviewers as context and ask how the change affects it. A defect found there is a valid finding. If fixing it would cross the Never list, do not defer it, reject it or give it a severity: record it in the Review Triage Log with the route `human`, then HALT with status `blocked` and blocking condition `fix crosses the Never list: <item>`. Under `## Auto Run Result`, write the finding, the Never item (quoted), and the options: widen this story, open a new story, or accept a documented gap.",
 ]
 
 on_complete = """
