@@ -253,16 +253,26 @@
     - >-
       Dry-run is unchanged: nothing is queued and done is never called.
     - >-
-      A command handed to paho before a connection loss is never sent on a
-      later connection: paho's store keeps no outbound PUBLISH, so its
-      reconnection resume replays nothing (AD-10, AD-17; Kevin's decision,
-      2026-11-01). Tested with a broker that stalls its first connection and
-      records the PUBLISH packets of the second: none of the commands
-      published before the drop arrives, and the Reconnect republication
-      does. The story records the effect on paho's message identifiers.
+      No command decided before a connection loss is ever sent on a later
+      connection (AD-10, AD-17; Kevin's decision, 2026-11-01). paho's
+      AutoReconnect is off: the adapter reconnects itself, with a fresh paho
+      client for every connection and the same backoff, so no queued
+      command, paho hand-off, stored publish or message ID crosses from one
+      connection to the next. On a connection loss, every command still
+      queued reaches done with ErrNotConnected. Every connection takes the
+      same OnConnecting, subscribe, OnConnected path. Tested with a broker
+      that stalls, then closes, its first connection while large commands
+      are queued and handed over, and records the PUBLISH packets of the
+      second: none of the earlier commands arrives, and a command published
+      after the reconnection does. The test runs enough times (or is
+      deterministic) to catch the race that a single run missed.
     - >-
-      ARCHITECTURE-SPINE.md AD-17 reads as in the approved proposal of
-      2026-11-01.
+      On a reconnection, a subscribe that gets no answer or times out closes
+      the connection, and the adapter reconnects; the service keeps running
+      (CAP-12). A SUBACK refusal, and any subscribe failure on the first
+      connection, still end the service through OnFatal. Tested.
+    - >-
+      ARCHITECTURE-SPINE.md AD-10 and AD-17 read as amended on 2026-11-01.
     - >-
       go test -race ./... and the integration script pass.
   invoke_dev_with: >-
