@@ -1,0 +1,63 @@
+inputs:
+  therm_bureau:
+    topic: zigbee2mqtt/thermostat-bureau
+    field: running_state
+    type: string
+    values: [heat, idle]
+
+  therm_chambre:
+    topic: zigbee2mqtt/thermostat-chambre
+    field: running_state
+    type: string
+    values: [heat, idle]
+
+  therm_couloir:
+    topic: zigbee2mqtt/thermostat-couloir
+    field: running_state
+    type: string
+    values: [heat, idle]
+
+  therm_cuisine:
+    topic: zigbee2mqtt/thermostat-cuisine
+    field: running_state
+    type: string
+    values: [heat, idle]
+
+  therm_salon:
+    topic: zigbee2mqtt/thermostat-salon
+    field: running_state
+    type: string
+    values: [heat, idle]
+
+  therm_sam:
+    topic: zigbee2mqtt/thermostat-sam
+    field: running_state
+    type: string
+    values: [heat, idle]
+
+  therm_sdb:
+    topic: zigbee2mqtt/thermostat-sdb
+    field: running_state
+    type: string
+    values: [heat, idle]
+
+  switch_therm:
+    topic: zigbee2mqtt/switch-thermostat
+    field: state
+    type: string
+    values: [ON, OFF]
+
+derived:
+  head_asked: any(therm_bureau == "heat", therm_chambre == "heat", therm_couloir == "heat", therm_cuisine == "heat", therm_salon == "heat", therm_sam == "heat", therm_sdb == "heat")
+
+outputs:
+  switch_therm_out:
+    topic: zigbee2mqtt/switch-thermostat/set
+    observed: switch_therm
+    default: OFF
+    min_on: 5m
+    min_off: 30m
+    policies:
+      - name: therm-demand
+        when: head_asked
+        state: ON
