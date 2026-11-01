@@ -29,7 +29,7 @@
 # - Dev moves story to 'review', then runs code-review (fresh context, different LLM recommended)
 # - Retrospective appends its action items to action_items; the status view surfaces open ones
 generated: 10-18-2026 14:45
-last_updated: 11-01-2026 10:00
+last_updated: 11-01-2026 12:00
 project: Events2mqtt
 project_key: NOKEY
 tracking_system: file-system
@@ -45,8 +45,8 @@ development_status:
   1-7-persist-state-and-add-the-status-and-explain-commands: done
   1-8-run-the-service-over-mqtt: done
   1-9-ship-the-release-workflow-and-the-readme: done
-  1-10-harden-restart-and-reconnection-and-retry-unacknowledged-publishes: review
-  1-11-race-test-the-release-gates-and-publish-pre-releases: review
+  1-10-harden-restart-and-reconnection-and-retry-unacknowledged-publishes: done
+  1-11-race-test-the-release-gates-and-publish-pre-releases: done
   epic-1-retrospective: optional  # re-run after 1.10, 1.11 and A5 (verdict rejected on 2026-10-19)
 action_items:
   - id: "epic-1-retro-item-1-a1-keep-a-derived-state-since-across-a-r"
@@ -55,28 +55,28 @@ action_items:
       in engine.Restore, run the Reconnect Step before consuming messages, test both
       paths, correct doc/configuration.md:136)"
     owner: "dev (story 1.10)"
-    status: open
+    status: done
     ref: "_bmad-output/implementation-artifacts/epic-1-retro-2026-10-19.md"
   - id: "epic-1-retro-item-2-a2-count-a-dropped-since-entry-as-droppe"
     epic: 1
     action: "A2: count a dropped since entry as dropped so SaveAtStart rewrites the
       state file, with a test that kills the SaveAtStart false mutant"
     owner: "dev (story 1.10)"
-    status: open
+    status: done
     ref: "_bmad-output/implementation-artifacts/epic-1-retro-2026-10-19.md"
   - id: "epic-1-retro-item-3-a3-check-subscribetoken-result-for-a-per"
     epic: 1
     action: "A3: check SubscribeToken.Result() for a per-topic 0x80 refusal and treat
       it as an error"
     owner: "dev (story 1.10)"
-    status: open
+    status: done
     ref: "_bmad-output/implementation-artifacts/epic-1-retro-2026-10-19.md"
   - id: "epic-1-retro-item-4-a4-add-a-reconnection-integration-test-a"
     epic: 1
     action: "A4: add a reconnection integration test against a real broker (forced
       disconnect, resubscription, one publication per output)"
     owner: "dev (story 1.10)"
-    status: open
+    status: done
     ref: "_bmad-output/implementation-artifacts/epic-1-retro-2026-10-19.md"
   - id: "epic-1-retro-item-5-a5-push-a-pre-release-tag-and-watch-ever"
     epic: 1
@@ -90,7 +90,7 @@ action_items:
     action: "A6: add -race to the release gates and publish pre-release suffixed tags
       as GitHub pre-releases"
     owner: "dev (story 1.11)"
-    status: open
+    status: done
     ref: "_bmad-output/implementation-artifacts/epic-1-retro-2026-10-19.md"
   - id: "epic-1-retro-item-7-a7-block-a-story-from-going-done-without"
     epic: 1
@@ -121,5 +121,5 @@ action_items:
       log an error naming the output and topic; a decision change, observed report
       or reconnect starts a new cycle"
     owner: "dev (story 1.10)"
-    status: open
+    status: done
     ref: "_bmad-output/implementation-artifacts/epic-1-retro-2026-10-19.md"
