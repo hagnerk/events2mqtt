@@ -283,3 +283,95 @@
     Run the full review layer, and record baseline_revision, acceptance
     criteria and the review log in the story artifact. Any deferral that
     contradicts a CAP or an AD goes back to Kevin, not into a severity rating.
+- id: "13"
+  title: Keep every retry within its connection and back off when connections flap
+  description: >-
+    Epic 1 retrospective re-run (2026-11-01), B1-B4. A delivery left waiting
+    by a PUBACK timeout survives a connection loss, and paho reports the
+    fresh connection open from CONNACK, so a retry can be sent on the next
+    connection before its subscription and its Reconnect Step (F-R2). An old
+    connection's OnConnected can run after the next one's OnConnecting
+    (F-R3). The reconnection backoff resets after any connection that
+    subscribed, so connections dropped right after SUBACK flap with no delay
+    (F-R1). Kevin's decisions (2026-11-01): gate Publish on OnConnected and
+    drop, rather than resend, a delivery from an earlier connection
+    generation; pass the generation to the Handler callbacks; reset the
+    backoff only after 3 s of uptime (CAP-6, CAP-12; AD-10, AD-17).
+  acceptance:
+    - >-
+      Every connection has a generation, the first one 1 and each fresh
+      client one more. OnConnecting, OnMessage and OnConnected receive it.
+      The service ignores OnConnected and OnMessage from a generation older
+      than its latest OnConnecting: no Reconnect event, no flush of held
+      messages, no message reaches the loop. Tested deterministically at the
+      service by calling the handler in the order OnConnecting(1),
+      OnConnecting(2), OnConnected(1), OnMessage(1), then OnConnected(2):
+      exactly one Reconnect event follows, after OnConnected(2), and the
+      generation-1 message never reaches the loop.
+    - >-
+      Publish returns ErrNotConnected, synchronously, until the current
+      connection has reached OnConnected, even while paho reports the
+      connection open. Tested at the adapter with a fake broker that holds
+      the SUBACK: a Publish between CONNACK and SUBACK is refused, and one
+      after OnConnected is accepted and delivered.
+    - >-
+      No retry crosses a reconnection (AD-10, AD-17). The service records on
+      each delivery the generation current when it was transmitted, and
+      resendDue drops, with the "command dropped while disconnected"
+      warning, a waiting delivery from an older generation instead of
+      sending it. Tested at the service with a forged clock and a fake
+      client: a command times out on generation 1, the connection is lost
+      and generation 2 reaches OnConnecting, then OnConnected, and the retry
+      falls due before the Reconnect event is processed. The fake client
+      records no resend, and the Reconnect publication follows. A mutant
+      that skips the generation check, and one that removes the Publish
+      gate, each fail a test.
+    - >-
+      The reconnection backoff resets only after a connection that reached
+      OnConnected and stayed up at least minUptime = 3 s (paho's rule);
+      otherwise it keeps growing, 2 s doubling up to 10 min. Tested with a
+      broker that drops every connection right after SUBACK: the gaps
+      between attempts grow (test values for retryInterval and minUptime
+      are allowed). A connection that stayed up longer than minUptime is
+      followed by an immediate attempt.
+    - >-
+      A connection that subscribed after it was lost is never announced
+      (service.go:142, mqtt.go:210; F-R9). At the service: OnConnecting,
+      a held message, OnConnecting, OnConnected: the first connection's
+      held message is not replayed (kills the mutant that removes held =
+      nil). At the adapter: a SUBACK that arrives after the connection was
+      lost calls no OnConnected and keeps the backoff growing (kills the
+      mutant that makes case <-cn.lost never ready). The story records each
+      mutant and the test that kills it.
+    - >-
+      The Client.Publish comment in internal/service states the adapter's
+      ErrNotConnected contract: returned at once while the connection is
+      down or not yet subscribed, and reported through done for a command
+      queued or handed over but not acknowledged at a loss or at
+      Disconnect (F-R8).
+    - >-
+      Dry-run, the A10 retry policy (5 attempts, 2 s doubling), the
+      Disconnect bound and "no adapter goroutine after Disconnect" are
+      unchanged, and their existing tests pass.
+    - >-
+      README.md and doc/known-behaviors.md say that the reconnection delay
+      resets after a connection that stayed up for 3 seconds, in the same
+      commit (AD-16).
+    - >-
+      ARCHITECTURE-SPINE.md AD-9, AD-10 and AD-17 read as amended on
+      2026-11-01 for story 1.13.
+    - >-
+      go test -race ./... and the integration script pass; internal/mqtt
+      and internal/service also pass go test -race -count=10.
+  invoke_dev_with: >-
+    Read SPEC.md, ARCHITECTURE-SPINE.md (AD-10, AD-17),
+    _bmad-output/planning-artifacts/sprint-change-proposal-2026-11-01-story-1-13.md
+    and _bmad-output/implementation-artifacts/epic-1-retro-2026-11-01.md
+    (F-R1, F-R2, F-R3, F-R8, F-R9) first. Commit on master. Do not split
+    mqtt.go or redesign the adapter: if the fix needs more than the
+    generation, the gate, the epoch and the reset rule, stop and ask Kevin.
+    The review layer must cover the seam between the service's delivery
+    state and the adapter's reconnection. Run the full review layer, and
+    record baseline_revision, acceptance criteria and the review log in the
+    story artifact. Any deferral that contradicts a CAP or an AD goes back
+    to Kevin, not into a severity rating.

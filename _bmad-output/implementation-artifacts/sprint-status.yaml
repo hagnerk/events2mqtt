@@ -29,7 +29,7 @@
 # - Dev moves story to 'review', then runs code-review (fresh context, different LLM recommended)
 # - Retrospective appends its action items to action_items; the status view surfaces open ones
 generated: 10-18-2026 14:45
-last_updated: 11-01-2026 19:36
+last_updated: 11-01-2026 20:30
 project: Events2mqtt
 project_key: NOKEY
 tracking_system: file-system
@@ -48,6 +48,7 @@ development_status:
   1-10-harden-restart-and-reconnection-and-retry-unacknowledged-publishes: done
   1-11-race-test-the-release-gates-and-publish-pre-releases: done
   1-12-keep-publishing-off-the-loop-when-the-broker-stops-reading: done
+  1-13-keep-every-retry-within-its-connection-and-back-off-when-connections-flap: backlog
   epic-1-retrospective: done      # re-run after 1.10, 1.11, 1.12 and A5 (verdict rejected on 2026-10-19)
 action_items:
   - id: "epic-1-retro-item-1-a1-keep-a-derived-state-since-across-a-r"
@@ -131,7 +132,7 @@ action_items:
       deliveries on OnConnecting and/or refuse Publish until OnConnected, so no retry
       crosses a reconnection (F-R2, F-R3)"
     owner: "Kevin (story), dev"
-    status: open
+    status: in-progress  # story 1.13 added on 2026-11-01; done with story 1.13
     ref: "_bmad-output/implementation-artifacts/epic-1-retro-2026-11-01.md"
   - id: "epic-1-retro-item-12-b2-in-story-1-13-reset-the-reconnection"
     epic: 1
@@ -159,7 +160,7 @@ action_items:
     action: "B5: reconcile the spine: AD-17 backoff reset rule after B2, AD-9 missing
       derived entry wording"
     owner: "Kevin"
-    status: open
+    status: in-progress  # spine amended on 2026-11-01 (AD-9, AD-17); done when story 1.13 lands the reset rule
     ref: "_bmad-output/implementation-artifacts/epic-1-retro-2026-11-01.md"
   - id: "epic-1-retro-item-16-b6-build-overrides-a-redesign-decided-mi"
     epic: 1
