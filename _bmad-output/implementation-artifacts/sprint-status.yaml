@@ -29,7 +29,7 @@
 # - Dev moves story to 'review', then runs code-review (fresh context, different LLM recommended)
 # - Retrospective appends its action items to action_items; the status view surfaces open ones
 generated: 10-18-2026 14:45
-last_updated: 11-01-2026 14:00
+last_updated: 11-01-2026 19:36
 project: Events2mqtt
 project_key: NOKEY
 tracking_system: file-system
@@ -48,7 +48,7 @@ development_status:
   1-10-harden-restart-and-reconnection-and-retry-unacknowledged-publishes: done
   1-11-race-test-the-release-gates-and-publish-pre-releases: done
   1-12-keep-publishing-off-the-loop-when-the-broker-stops-reading: done
-  epic-1-retrospective: optional  # re-run after 1.10, 1.11, 1.12 and A5 (verdict rejected on 2026-10-19)
+  epic-1-retrospective: done      # re-run after 1.10, 1.11, 1.12 and A5 (verdict rejected on 2026-10-19)
 action_items:
   - id: "epic-1-retro-item-1-a1-keep-a-derived-state-since-across-a-r"
     epic: 1
@@ -81,9 +81,9 @@ action_items:
     ref: "_bmad-output/implementation-artifacts/epic-1-retro-2026-10-19.md"
   - id: "epic-1-retro-item-5-a5-push-a-pre-release-tag-and-watch-ever"
     epic: 1
-    action: "A5: push a pre-release tag and watch every gate of release.yml before v0.9;
-      its Integration tests gate runs the docker compose branch of
-      run-integration-tests.sh on the runner (tests never run on the host)"
+    action: "A5: push a pre-release tag and watch every gate of release.yml before
+      v0.9; its Integration tests gate runs the docker compose branch of run-integration-tests.sh
+      on the runner (tests never run on the host)"
     owner: "Kevin"
     status: done  # v0.9.0-rc.1 published on 2026-11-01, every gate passed, integration tests included
     ref: "_bmad-output/implementation-artifacts/epic-1-retro-2026-10-19.md"
@@ -125,3 +125,54 @@ action_items:
     owner: "dev (story 1.10)"
     status: done
     ref: "_bmad-output/implementation-artifacts/epic-1-retro-2026-10-19.md"
+  - id: "epic-1-retro-item-11-b1-add-story-1-13-bmad-correct-course-be"
+    epic: 1
+    action: "B1: add story 1.13 (bmad-correct-course) before v0.9.0; drop waiting
+      deliveries on OnConnecting and/or refuse Publish until OnConnected, so no retry
+      crosses a reconnection (F-R2, F-R3)"
+    owner: "Kevin (story), dev"
+    status: open
+    ref: "_bmad-output/implementation-artifacts/epic-1-retro-2026-11-01.md"
+  - id: "epic-1-retro-item-12-b2-in-story-1-13-reset-the-reconnection"
+    epic: 1
+    action: "B2: in story 1.13, reset the reconnection backoff only after a minimum
+      uptime, with a test where the broker drops right after SUBACK (F-R1)"
+    owner: "dev (story 1.13)"
+    status: open
+    ref: "_bmad-output/implementation-artifacts/epic-1-retro-2026-11-01.md"
+  - id: "epic-1-retro-item-13-b3-in-story-1-13-add-the-two-missing-tes"
+    epic: 1
+    action: "B3: in story 1.13, add the two missing tests for held = nil in OnConnecting
+      and the late-SUBACK lost check, each killing its mutant (F-R9)"
+    owner: "dev (story 1.13)"
+    status: open
+    ref: "_bmad-output/implementation-artifacts/epic-1-retro-2026-11-01.md"
+  - id: "epic-1-retro-item-14-b4-in-story-1-13-align-the-service-clien"
+    epic: 1
+    action: "B4: in story 1.13, align the service Client.Publish comment with the
+      adapter ErrNotConnected contract (F-R8)"
+    owner: "dev (story 1.13)"
+    status: open
+    ref: "_bmad-output/implementation-artifacts/epic-1-retro-2026-11-01.md"
+  - id: "epic-1-retro-item-15-b5-reconcile-the-spine-ad-17-backoff-res"
+    epic: 1
+    action: "B5: reconcile the spine: AD-17 backoff reset rule after B2, AD-9 missing
+      derived entry wording"
+    owner: "Kevin"
+    status: open
+    ref: "_bmad-output/implementation-artifacts/epic-1-retro-2026-11-01.md"
+  - id: "epic-1-retro-item-16-b6-build-overrides-a-redesign-decided-mi"
+    epic: 1
+    action: "B6: build overrides: a redesign decided mid-story gets its own story;
+      a story fencing state its change interacts with still reviews that seam (P-R2,
+      P-R3)"
+    owner: "Kevin"
+    status: open
+    ref: "_bmad-output/implementation-artifacts/epic-1-retro-2026-11-01.md"
+  - id: "epic-1-retro-item-17-b7-refresh-the-mosquitto-dev-container-s"
+    epic: 1
+    action: "B7: refresh the mosquitto dev container SSH host key and run the broker-restart
+      check"
+    owner: "Kevin"
+    status: open
+    ref: "_bmad-output/implementation-artifacts/epic-1-retro-2026-11-01.md"
