@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	paho "github.com/eclipse/paho.mqtt.golang"
@@ -28,10 +29,6 @@ const (
 	subscribeTimeout      = 10 * time.Second
 	publishTimeout        = 2 * time.Second
 	disconnectQuiesce     = 500 // milliseconds
-
-	// reconnectAttemptTimeout bounds one connection attempt of a reconnection,
-	// so that Disconnect never waits longer for it.
-	reconnectAttemptTimeout = publishTimeout
 
 	// maxReconnectInterval caps the backoff of the reconnection; it is paho's
 	// default MaxReconnectInterval.
@@ -106,6 +103,8 @@ type conn struct {
 	lost   chan struct{} // closed once, when the connection is lost
 	once   sync.Once
 	exited <-chan struct{} // closed when its sender returned; nil without sender
+	// connected is set when the connection reached OnConnected.
+	connected atomic.Bool
 }
 
 func newConn() *conn { return &conn{lost: make(chan struct{})} }
@@ -140,11 +139,6 @@ func New(cfg Config) *Client {
 	return &Client{cfg: cfg, log: log, queue: make(chan command, sendQueueSize), stop: make(chan struct{}), retryInterval: connectRetryInterval}
 }
 
-// options builds the paho options of the first connection (AD-17).
-func (c *Client) options(topics []string, h Handler) *paho.ClientOptions {
-	return c.connOptions(topics, h, newConn(), true)
-}
-
 // connOptions builds the paho options of cn. AutoReconnect is off: the
 // adapter reconnects itself with a fresh client. ConnectRetry only serves the
 // first connection.
@@ -160,7 +154,7 @@ func (c *Client) connOptions(topics []string, h Handler, cn *conn, first bool) *
 	opts.SetAutoReconnect(false)
 	opts.SetConnectRetry(first)
 	if !first {
-		opts.SetConnectTimeout(reconnectAttemptTimeout)
+		opts.SetConnectTimeout(c.connectTimeout())
 	}
 	opts.SetConnectRetryInterval(connectRetryInterval)
 	opts.SetOrderMatters(true)
@@ -192,9 +186,6 @@ func (c *Client) connOptions(topics []string, h Handler, cn *conn, first bool) *
 		c.mu.Unlock()
 		defer c.wg.Done()
 		c.log.Info("connected to the broker", "broker", net.JoinHostPort(c.cfg.Host, strconv.Itoa(c.cfg.Port)))
-		if c.isStopped() {
-			return
-		}
 		if h.OnConnecting != nil {
 			h.OnConnecting()
 		}
@@ -215,9 +206,14 @@ func (c *Client) connOptions(topics []string, h Handler, cn *conn, first bool) *
 			}
 			return
 		}
-		if c.isStopped() {
+		select {
+		case <-cn.lost: // lost while the SUBACK was pending
 			return
+		case <-c.stop:
+			return
+		default:
 		}
+		cn.connected.Store(true)
 		if h.OnConnected != nil {
 			h.OnConnected()
 		}
@@ -251,16 +247,11 @@ type subscriber interface {
 // that a test can shorten it.
 var subscribeWait = subscribeTimeout
 
-// subscribe subscribes to every topic at QoS 1 and waits for the broker. A
+// subscribeUntil subscribes to every topic at QoS 1 and waits for the broker. A
 // topic that the broker refuses in its SUBACK (0x80) is an error.
-func subscribe(cl subscriber, topics []string) error {
-	return subscribeUntil(cl, topics, nil)
-}
-
 // errStopped is the result of a subscription ended by Disconnect.
 var errStopped = errors.New("subscribe: stopped")
 
-// subscribeUntil is subscribe, ended early when stop is closed.
 func subscribeUntil(cl subscriber, topics []string, stop <-chan struct{}) error {
 	if len(topics) == 0 {
 		return nil
@@ -303,6 +294,14 @@ func subscribeUntil(cl subscriber, topics []string, stop <-chan struct{}) error 
 // or fails after the connect timeout. paho's OnConnect calls h.OnConnecting,
 // subscribes to topics and then calls h.OnConnected, on the first connection
 // and on every reconnection alike (AD-10).
+// connectTimeout is the bound of a connection attempt.
+func (c *Client) connectTimeout() time.Duration {
+	if c.cfg.ConnectTimeout > 0 {
+		return c.cfg.ConnectTimeout
+	}
+	return DefaultConnectTimeout
+}
+
 func (c *Client) Connect(topics []string, h Handler) error {
 	cn := newConn()
 	pc := paho.NewClient(c.connOptions(topics, h, cn, true))
@@ -314,10 +313,7 @@ func (c *Client) Connect(topics []string, h Handler) error {
 	}
 	c.paho = pc
 	c.mu.Unlock()
-	timeout := c.cfg.ConnectTimeout
-	if timeout <= 0 {
-		timeout = DefaultConnectTimeout
-	}
+	timeout := c.connectTimeout()
 	tok := pc.Connect()
 	if !tok.WaitTimeout(timeout) {
 		// With ConnectRetry paho keeps trying; stop it.
@@ -328,19 +324,20 @@ func (c *Client) Connect(topics []string, h Handler) error {
 		return fmt.Errorf("connect to %s:%d: %w", c.cfg.Host, c.cfg.Port, err)
 	}
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	if c.stopped {
+		c.mu.Unlock()
 		pc.Disconnect(0)
 		return ErrNotConnected
 	}
 	cn.exited = c.startSender(pc, cn.lost)
 	c.wg.Add(1)
+	c.mu.Unlock()
 	go c.run(cn, topics, h)
 	return nil
 }
 
 // Publish queues a command for sending at QoS 1 without the retain flag and
-// never blocks: paho is only ever called from the sender goroutine (AD-17).
+// never blocks: the caller's goroutine makes no blocking paho call (AD-17).
 // While the connection is down, or after Disconnect, it returns
 // ErrNotConnected, synchronously, and sends nothing. When the queue is full it
 // returns an error naming the topic. Otherwise it returns nil and calls done
@@ -437,6 +434,33 @@ func (c *Client) drain() {
 	}
 }
 
+// lostGrace is how long a failed or late command waits to learn that the
+// connection was lost: paho fails the token of a write error just before it
+// reports the loss.
+const lostGrace = 250 * time.Millisecond
+
+// lostSoon reports whether the connection is lost, or is lost within lostGrace.
+func (c *Client) lostSoon(pc paho.Client, lost <-chan struct{}) bool {
+	select {
+	case <-lost:
+		return true
+	default:
+	}
+	if !pc.IsConnectionOpen() {
+		return true
+	}
+	timer := time.NewTimer(lostGrace)
+	defer timer.Stop()
+	select {
+	case <-lost:
+		return true
+	case <-c.stop:
+		return true
+	case <-timer.C:
+		return false
+	}
+}
+
 // await waits for the PUBACK of cmd and calls its done once.
 func (c *Client) await(pc paho.Client, tok paho.Token, cmd command, lost <-chan struct{}) {
 	defer c.wg.Done()
@@ -446,19 +470,18 @@ func (c *Client) await(pc paho.Client, tok paho.Token, cmd command, lost <-chan 
 	select {
 	case <-tok.Done():
 		if tok.Error() != nil {
-			select {
-			case <-lost:
+			if c.lostSoon(pc, lost) {
 				err = ErrNotConnected
-			default:
-				if !pc.IsConnectionOpen() { // the loss failed the token
-					err = ErrNotConnected
-				} else {
-					err = fmt.Errorf("publish to %s: %w", cmd.topic, tok.Error())
-				}
+			} else {
+				err = fmt.Errorf("publish to %s: %w", cmd.topic, tok.Error())
 			}
 		}
 	case <-timer.C:
-		err = fmt.Errorf("publish to %s: not acknowledged within %s", cmd.topic, publishTimeout)
+		if c.lostSoon(pc, lost) {
+			err = ErrNotConnected
+		} else {
+			err = fmt.Errorf("publish to %s: not acknowledged within %s", cmd.topic, publishTimeout)
+		}
 	case <-c.stop:
 		err = ErrNotConnected
 	case <-lost:
@@ -476,8 +499,7 @@ func call(done func(error), err error) {
 // Disconnect closes the connection cleanly. It publishes nothing: queued
 // commands are reported through done with ErrNotConnected. It is idempotent
 // and, when it returns, no goroutine of the adapter is running; it takes at
-// most the quiesce time plus publishTimeout, or plus reconnectAttemptTimeout
-// when it runs during a connection attempt of a reconnection.
+// most the quiesce time plus publishTimeout.
 func (c *Client) Disconnect() {
 	c.stopOnce.Do(func() {
 		c.mu.Lock()
@@ -512,6 +534,9 @@ func (c *Client) lose(cn *conn) {
 // with Disconnect.
 func (c *Client) run(cur *conn, topics []string, h Handler) {
 	defer c.wg.Done()
+	// wait is the delay before the next attempt: none after a connection that
+	// reached OnConnected, otherwise the backoff continues across connections.
+	var wait time.Duration
 	for {
 		select {
 		case <-cur.lost:
@@ -529,7 +554,12 @@ func (c *Client) run(cur *conn, topics []string, h Handler) {
 		}
 		c.drain()
 		cur.pc.Disconnect(0)
-		if cur = c.reconnect(topics, h); cur == nil {
+		if cur.connected.Load() {
+			wait = 0
+		} else {
+			wait = nextWait(wait, c.retryInterval)
+		}
+		if cur, wait = c.reconnect(topics, h, wait); cur == nil {
 			return
 		}
 	}
@@ -545,18 +575,30 @@ func (c *Client) closeIfLost(cn *conn) {
 	}
 }
 
-// reconnect tries with a fresh paho client each time, until one connects: it
-// waits retryInterval, then doubles the wait after each failed attempt up to
-// maxReconnectInterval (AD-17: the same backoff as paho's default). It returns nil when Disconnect ran.
-func (c *Client) reconnect(topics []string, h Handler) *conn {
-	wait := c.retryInterval
+// nextWait is the delay after a failed attempt or a connection that never
+// reached OnConnected: base the first time, then doubled up to
+// maxReconnectInterval.
+func nextWait(wait, base time.Duration) time.Duration {
+	if wait <= 0 {
+		return base
+	}
+	return min(wait*2, maxReconnectInterval)
+}
+
+// reconnect tries with a fresh paho client each time, until one connects. It
+// waits first (not at all when wait is zero), then nextWait after each failed
+// attempt (AD-17: the backoff of paho's AutoReconnect). It returns the new
+// connection and the delay that preceded it, or nil when Disconnect ran.
+func (c *Client) reconnect(topics []string, h Handler, wait time.Duration) (*conn, time.Duration) {
 	for {
-		timer := time.NewTimer(wait)
-		select {
-		case <-c.stop:
-			timer.Stop()
-			return nil
-		case <-timer.C:
+		if wait > 0 {
+			timer := time.NewTimer(wait)
+			select {
+			case <-c.stop:
+				timer.Stop()
+				return nil, wait
+			case <-timer.C:
+			}
 		}
 		c.log.Info("reconnecting to the broker")
 		cn := newConn()
@@ -568,28 +610,33 @@ func (c *Client) reconnect(topics []string, h Handler) *conn {
 		c.mu.Lock()
 		if c.stopped {
 			c.mu.Unlock()
-			return nil
+			return nil, wait
 		}
 		c.paho = cn.pc
 		c.mu.Unlock()
 		tok := cn.pc.Connect()
-		<-tok.Done() // bounded by reconnectAttemptTimeout
+		select {
+		case <-tok.Done():
+		case <-c.stop:
+			cn.pc.Disconnect(0)
+			return nil, wait
+		}
 		if err := tok.Error(); err != nil {
 			c.log.Warn("cannot reconnect to the broker", "error", err)
 			c.lose(cn)
 			cn.pc.Disconnect(0)
 			c.drain()
-			wait = min(wait*2, maxReconnectInterval)
+			wait = nextWait(wait, c.retryInterval)
 			continue
 		}
 		c.mu.Lock()
 		if c.stopped {
 			c.mu.Unlock()
 			cn.pc.Disconnect(0)
-			return nil
+			return nil, wait
 		}
 		cn.exited = c.startSender(cn.pc, cn.lost)
 		c.mu.Unlock()
-		return cn
+		return cn, wait
 	}
 }

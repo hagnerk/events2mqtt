@@ -14,7 +14,7 @@ import (
 
 func TestOptionsFollowTheAdapterContract(t *testing.T) {
 	c := New(Config{Host: "broker.local", Port: 1884, Username: "u", Password: "secret", ClientID: "e2m"})
-	o := c.options([]string{"a"}, Handler{})
+	o := c.connOptions([]string{"a"}, Handler{}, newConn(), true)
 	if !o.CleanSession || o.AutoReconnect || !o.ConnectRetry {
 		t.Errorf("CleanSession=%v AutoReconnect=%v ConnectRetry=%v", o.CleanSession, o.AutoReconnect, o.ConnectRetry)
 	}
@@ -31,7 +31,7 @@ func TestOptionsFollowTheAdapterContract(t *testing.T) {
 		t.Errorf("WriteTimeout = %s, want %s", o.WriteTimeout, publishTimeout)
 	}
 	r := c.connOptions([]string{"a"}, Handler{}, newConn(), false)
-	if r.AutoReconnect || r.ConnectRetry || r.ConnectTimeout != reconnectAttemptTimeout || r.WriteTimeout != publishTimeout {
+	if r.AutoReconnect || r.ConnectRetry || r.ConnectTimeout != DefaultConnectTimeout || r.WriteTimeout != publishTimeout {
 		t.Errorf("reconnection options: AutoReconnect=%v ConnectRetry=%v ConnectTimeout=%s WriteTimeout=%s", r.AutoReconnect, r.ConnectRetry, r.ConnectTimeout, r.WriteTimeout)
 	}
 }
@@ -84,6 +84,12 @@ func (f fakeToken) WaitTimeout(time.Duration) bool { return true }
 func (f fakeToken) Error() error                   { return f.err }
 func (f fakeToken) Result() map[string]byte        { return f.result }
 
+func (f fakeToken) Done() <-chan struct{} {
+	ch := make(chan struct{})
+	close(ch)
+	return ch
+}
+
 type fakeSubscriber struct{ tok paho.Token }
 
 func (f fakeSubscriber) SubscribeMultiple(map[string]byte, paho.MessageHandler) paho.Token {
@@ -92,7 +98,7 @@ func (f fakeSubscriber) SubscribeMultiple(map[string]byte, paho.MessageHandler) 
 
 func TestSubscribeChecksTheSubackPerTopic(t *testing.T) {
 	topics := []string{"a", "b"}
-	err := subscribe(fakeSubscriber{fakeToken{result: map[string]byte{"a": 1, "b": 0x80}}}, topics)
+	err := subscribeUntil(fakeSubscriber{fakeToken{result: map[string]byte{"a": 1, "b": 0x80}}}, topics, nil)
 	if err == nil || err.Error() != "subscribe: the broker refused b" {
 		t.Fatalf("err = %v, want the broker refused b", err)
 	}
@@ -100,10 +106,10 @@ func TestSubscribeChecksTheSubackPerTopic(t *testing.T) {
 	if !errors.As(err, &refused) {
 		t.Errorf("err = %T, want a refusedError", err)
 	}
-	if err := subscribe(fakeSubscriber{fakeToken{result: map[string]byte{"a": 1, "b": 0}}}, topics); err != nil {
+	if err := subscribeUntil(fakeSubscriber{fakeToken{result: map[string]byte{"a": 1, "b": 0}}}, topics, nil); err != nil {
 		t.Errorf("granted QoS 0 and 1 refused: %v", err)
 	}
-	if err := subscribe(fakeSubscriber{fakeToken{err: errors.New("boom")}}, topics); err == nil {
+	if err := subscribeUntil(fakeSubscriber{fakeToken{err: errors.New("boom")}}, topics, nil); err == nil {
 		t.Error("token error ignored")
 	}
 }
@@ -125,15 +131,9 @@ func TestOnConnectCallsOnConnectingBeforeSubscribing(t *testing.T) {
 		OnConnecting: func() { calls = append(calls, "connecting") },
 		OnConnected:  func() { calls = append(calls, "connected") },
 	}
-	o := New(Config{}).options([]string{"a"}, h)
+	o := New(Config{}).connOptions([]string{"a"}, h, newConn(), true)
 	o.OnConnect(orderClient{calls: &calls})
 	if got := strings.Join(calls, ","); got != "connecting,subscribe,connected" {
 		t.Errorf("order = %s", got)
 	}
-}
-
-func (f fakeToken) Done() <-chan struct{} {
-	ch := make(chan struct{})
-	close(ch)
-	return ch
 }

@@ -277,8 +277,8 @@ func TestWriteStallLosesTheConnection(t *testing.T) {
 	}
 	select {
 	case err := <-errs:
-		if err == nil {
-			t.Error("a pending command was acknowledged")
+		if !errors.Is(err, ErrNotConnected) {
+			t.Errorf("pending command: done = %v, want ErrNotConnected", err)
 		}
 	case <-time.After(5 * time.Second):
 		t.Error("no pending command was reported")
@@ -519,8 +519,8 @@ func TestCommandsQueuedBeforeAConnectionLossNeverReachTheNextConnection(t *testi
 			for range early {
 				select {
 				case err := <-dones:
-					if err == nil {
-						t.Error("an early command was acknowledged")
+					if !errors.Is(err, ErrNotConnected) {
+						t.Errorf("early command: done = %v, want ErrNotConnected", err)
 					}
 				case <-time.After(10 * time.Second):
 					t.Fatal("an early command was never reported")
@@ -883,7 +883,144 @@ func TestDisconnectWhileTheBrokerIsDown(t *testing.T) {
 	time.Sleep(200 * time.Millisecond)
 	start := time.Now()
 	c.Disconnect()
-	bound := disconnectQuiesce*time.Millisecond + publishTimeout + reconnectAttemptTimeout + time.Second
+	bound := disconnectQuiesce*time.Millisecond + publishTimeout + time.Second
+	if d := time.Since(start); d > bound {
+		t.Errorf("Disconnect took %s, bound %s", d, bound)
+	}
+}
+
+func TestNextWaitDoublesUpToTheCap(t *testing.T) {
+	base := 2 * time.Second
+	if got := nextWait(0, base); got != base {
+		t.Errorf("nextWait(0) = %s", got)
+	}
+	if got := nextWait(base, base); got != 2*base {
+		t.Errorf("nextWait(base) = %s", got)
+	}
+	if got := nextWait(maxReconnectInterval, base); got != maxReconnectInterval {
+		t.Errorf("nextWait(max) = %s", got)
+	}
+	if got := nextWait(maxReconnectInterval-time.Second, base); got != maxReconnectInterval {
+		t.Errorf("nextWait(max-1s) = %s", got)
+	}
+}
+
+func TestBackoffGrowsWhileConnectionsNeverReachOnConnected(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { l.Close() })
+	var mu sync.Mutex
+	var times []time.Time
+	go func() {
+		for {
+			conn, err := l.Accept()
+			if err != nil {
+				return
+			}
+			mu.Lock()
+			times = append(times, time.Now())
+			mu.Unlock()
+			// CONNACK, no SUBACK, then close at once.
+			if typ, _, err := readPacket(conn); err == nil && typ == 1 {
+				conn.Write(connack)
+			}
+			conn.Close()
+		}
+	}()
+	c := New(Config{Host: "127.0.0.1", Port: l.Addr().(*net.TCPAddr).Port, ClientID: "backoff", ConnectTimeout: 5 * time.Second})
+	c.retryInterval = 100 * time.Millisecond
+	if err := c.Connect([]string{"a"}, Handler{}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(c.Disconnect)
+	eventually(t, "four connections", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(times) >= 4
+	})
+	mu.Lock()
+	defer mu.Unlock()
+	g1, g2, g3 := times[1].Sub(times[0]), times[2].Sub(times[1]), times[3].Sub(times[2])
+	if !(g2 > g1*14/10 && g3 > g2*14/10) {
+		t.Errorf("gaps %s, %s, %s: not growing", g1, g2, g3)
+	}
+}
+
+func TestFirstReconnectionAfterAHealthyConnectionIsImmediate(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	var got []string
+	accepted := 0
+	conns := make(chan net.Conn, 8)
+	var second atomic.Int64
+	subBroker(t, l, &mu, &got, &accepted, conns, func(n int) int {
+		if n == 2 {
+			second.CompareAndSwap(0, time.Now().UnixNano())
+		}
+		return 1
+	})
+	var connected atomic.Int32
+	c := New(Config{Host: "127.0.0.1", Port: l.Addr().(*net.TCPAddr).Port, ClientID: "healthy", ConnectTimeout: 5 * time.Second})
+	c.retryInterval = 2 * time.Second
+	if err := c.Connect([]string{"a"}, Handler{OnConnected: func() { connected.Add(1) }}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(c.Disconnect)
+	eventually(t, "the first subscription", func() bool { return connected.Load() == 1 })
+	dropped := time.Now()
+	(<-conns).Close()
+	eventually(t, "the second connection", func() bool { return second.Load() != 0 })
+	if d := time.Unix(0, second.Load()).Sub(dropped); d > time.Second {
+		t.Errorf("reconnected after %s, want at once", d)
+	}
+}
+
+func TestDisconnectDuringAPendingConnectionAttempt(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { l.Close() })
+	var attempt atomic.Int32
+	conns := make(chan net.Conn, 8)
+	go func() {
+		for {
+			conn, err := l.Accept()
+			if err != nil {
+				return
+			}
+			conns <- conn
+			if attempt.Add(1) == 1 {
+				go serve(conn, new(sync.Mutex), new([]string), nil)
+			} // later connections never get a CONNACK
+		}
+	}()
+	t.Cleanup(func() {
+		for {
+			select {
+			case c := <-conns:
+				c.Close()
+			default:
+				return
+			}
+		}
+	})
+	var connected atomic.Int32
+	c := New(Config{Host: "127.0.0.1", Port: l.Addr().(*net.TCPAddr).Port, ClientID: "pendingattempt", ConnectTimeout: 5 * time.Second})
+	if err := c.Connect(nil, Handler{OnConnected: func() { connected.Add(1) }}); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the first connection", func() bool { return connected.Load() == 1 })
+	(<-conns).Close()
+	eventually(t, "the attempt to start", func() bool { return attempt.Load() == 2 })
+	start := time.Now()
+	c.Disconnect()
+	bound := disconnectQuiesce*time.Millisecond + publishTimeout + time.Second
 	if d := time.Since(start); d > bound {
 		t.Errorf("Disconnect took %s, bound %s", d, bound)
 	}

@@ -7,7 +7,7 @@ route: 'dispatch'
 review_loop_iteration: 0
 baseline_revision: '52b91d690f8fa6d510fb812f19b15f9efac6b4d6'
 baseline_commit: '52b91d690f8fa6d510fb812f19b15f9efac6b4d6'
-followup_review_recommended: true
+followup_review_recommended: false
 story_key: '1-12-keep-publishing-off-the-loop-when-the-broker-stops-reading'
 context:
   - '{project-root}/_bmad-output/specs/spec-config-handling/ARCHITECTURE-SPINE.md'
@@ -208,6 +208,45 @@ deferred: []
   - `[medium]` `[patch]` (edge) Claim: a command queued at a loss is never sent on the next connection — grouped with the `lose` order row.
   - `[low]` `[reject]` (edge) Claim: queue full tested against a stalled broker — carried: pass 1.
 
+
+### 2026-11-01 — Review pass 4 (follow-up)
+- verdicts: 34 findings — high 0, medium 10, low 20, false 4, maybe-false 0
+- findings:
+  - `[medium]` `[patch]` (vg, pre-verified) The two real-loss tests accept any error, so a loss reported as a plain error (retried, not dropped) would pass — grouped with intent row "write stall"; both now assert `ErrNotConnected`.
+  - `[medium]` `[patch]` (vg, pre-verified) The backoff has no test — grouped with the backoff entry; accept-and-close broker counting gaps, pure `nextWait` helper for the cap.
+  - `[medium]` `[patch]` (blind) The backoff restarts on every `reconnect` call, so a broker that drops right after CONNACK, or never answers the resubscription, is retried every 2 s (or 12 s) forever — backoff entry: the wait lives in `run` across connections, the first attempt after a loss is immediate (as paho's), then 2 s doubling up to 10 min, reset only after a connection that reached `OnConnected`.
+  - `[low]` `[patch]` (blind) Reconnection attempts ignore the configured connect timeout (2 s cap) — bound entry: with the attempt wait ending on `stop`, attempts use the configured `ConnectTimeout`; `reconnectAttemptTimeout` removed.
+  - `[low]` `[reject]` (blind) The Reconnect burst can exceed the queue of 64 — carried: Kevin's decision (proposal, design point 5).
+  - `[medium]` `[patch]` (blind) The backoff has no test — same backoff entry as the vg row.
+  - `[low]` `[patch]` (blind) `options()` and `subscribe()` are test-only wrappers — deleted; tests call `connOptions(..., true)` and `subscribeUntil(..., nil)`.
+  - `[low]` `[patch]` (blind) The docs omit the 2 s hand-off limit, and that a SUBSCRIBE hand-off can fail after 2 s on the first connection — README and known-behaviors updated.
+  - `[low]` `[reject]` (blind) No service test for a late `ErrNotConnected` after the Reconnect replaced the delivery — the `seq` guard is pinned by `TestDecisionChangeResetsTheCycle` (stale result ignored); the error kind does not change that path.
+  - `[low]` `[reject]` (blind) `TestQueueFullSchedulesARetry` checks less than its name — carried: pass 1 row 2.
+  - `[low]` `[reject]` (blind) The `NumGoroutine` baseline can be flaky — carried: pass 1.
+  - `[low]` `[reject]` (blind) Network tests are slow and ignore `-short` — the mqtt package runs in about 14 s; nothing in the repo uses `-short`.
+  - `[low]` `[patch]` (blind) Hygiene: long `reconnect` comment line, `fakeToken.Done()` placement, redundant `isStopped` — direct corrections.
+  - `[false]` `[reject]` (blind) A clean stop logs "command dropped while disconnected" for each queued command — `Run` disconnects only after the loop has returned (`service.go:188-192`), so those results go to `stopped` and are never handled.
+  - `[low]` `[reject]` (intent) The service loop is never driven against a stalled broker — carried: pass 1 row 1.
+  - `[medium]` `[patch]` (intent) The write-stall test checks only that some error came back — grouped with the vg loss-error row.
+  - `[low]` `[reject]` (intent) Acceptance 4's hand-off-timeout retry overlaps with the loss drop — while the connection is up, a hand-off timeout stays a wrapped error and is retried; only a loss gives `ErrNotConnected`; carried for the missing direct test (pass 2 row 3).
+  - `[low]` `[reject]` (intent) "No PUBACK" is tested with a fake client — order against a real broker has its own test; the fake makes the missing PUBACK deterministic.
+  - `[low]` `[reject]` (intent) "Service keeps running" on a resubscription timeout is checked at the adapter — only `OnFatal` ends the service, and the test asserts it is never called.
+  - `[low]` `[reject]` (intent) Queue full at the service uses a synthetic error — carried: pass 1 row 2.
+  - `[low]` `[patch]` (intent) `Connect` calls `pc.Disconnect(0)` while holding `mu`, against "no lock held across a paho call" — unlock first.
+  - `[false]` `[reject]` (intent) `stall_test.go` changed in intent — the Boundaries allow adjusting it to the new code; it still asserts the 500 ms bound, plus the queue-full error.
+  - `[medium]` `[patch]` (intent) The reconnection schedule differs from paho's (2 s before the first attempt) — backoff entry: the first attempt is immediate.
+  - `[low]` `[reject]` (intent) paho's OnConnect goroutine may be in its prologue after `Disconnect` returns — it only checks `stopped` under `mu` and returns, calling nothing.
+  - `[false]` `[reject]` (intent) Acceptance 10 is not observable — the orchestrator ran `go test -race ./...` and the integration script on `root@go` (Auto Run Result).
+  - `[low]` `[reject]` (intent) Acceptance 4 in `stories.yaml` still says "AutoReconnect … follow", against acceptance 8 — the fix edits the planning intent; Kevin's option 2 (acceptance 8) governs. Raised to Kevin as a one-word wording fix.
+  - `[medium]` `[patch]` (intent) A `Disconnect` during a reconnection attempt exceeds acceptance 6's bound (quiesce + `publishTimeout`) — bound entry: the attempt wait also ends on `stop`, then disconnects the attempt's client; doc bound restored; test added.
+  - `[medium]` `[patch]` (edge) Backoff restarts after each loss — backoff entry.
+  - `[low]` `[reject]` (edge) A first connection lost during its initial SUBSCRIBE ends the service through `OnFatal` — acceptance 9 requires any subscribe failure on the first connection to be fatal.
+  - `[low]` `[patch]` (edge) A late SUBACK on a lost connection still calls `OnConnected` — the handler returns when `lost` is closed.
+  - `[medium]` `[patch]` (edge) The attempt wait ignores `stop`, and paho applies `ConnectTimeout` twice — bound entry.
+  - `[medium]` `[patch]` (edge) Claim: the docs promise a backoff that a resubscribe failure resets — backoff entry; docs updated.
+  - `[low]` `[patch]` (edge) Claim: the Publish doc says paho is only called from the sender — reworded: never a blocking paho call on the caller's goroutine.
+  - `[false]` `[reject]` (edge) Claim: the AutoReconnect mutant may pass silently — run by the orchestrator: it fails the no-replay and options tests.
+
 ## Design Notes
 
 **Why waiters select on stop.** `Disconnect` must return within quiesce + `publishTimeout` while tokens may never complete. A waiter that only used `WaitTimeout` could outlive `Disconnect` by up to `publishTimeout`. Selecting on the stop channel ends it at once. The service ignores a late `done`, since its sender selects on `stopped` (`service.go:307-311`).
@@ -250,6 +289,7 @@ for {
 - Reconnection (Kevin's option 2, commit f3398a6): paho's AutoReconnect is off. `run`/`reconnect` build a fresh paho client per connection, install it under `mu` before `Connect` (paho calls OnConnect before the connect token completes: the orchestrator found this race, `TestPublishFromOnConnectedAfterAReconnection` covers it), and double the wait from 2 s up to 10 min (paho's default `MaxReconnectInterval`), reset after a connection. On a loss, `lose` clears `c.paho` and closes `lost` under `mu`, and the queue is drained with `ErrNotConnected`. The OnConnect handler is tracked by the WaitGroup, its SUBACK wait ends on `stop`, and no handler runs once stopped.
 - The `noReplayStore` of pass 2 was removed: a fresh client owns a fresh outgoing channel, store and message-ID pool, so the message-ID residual of pass 2 is gone too.
 - Implemented by a Sonnet dev agent over three passes; the orchestrator verified each pass against the diff and ran every verification command and mutant itself.
+- Follow-up pass: the backoff lives in `run` across connections (first attempt immediate, then 2 s doubling up to 10 min through `nextWait`, reset after a connection that reached `OnConnected`); a connection attempt ends on `stop`, and attempts use the configured connect timeout (`reconnectAttemptTimeout` removed). `await` waits up to `lostGrace` (250 ms) for the loss signal on a token error or a PUBACK timeout, because paho fails the token just before it reports the loss; a genuine missing PUBACK on a live connection is reported 250 ms later.
 
 ## Auto Run Result
 
@@ -356,3 +396,39 @@ Status: done
 - A command handed to paho and unacknowledged at a loss is dropped, although it may have reached the broker. The `Reconnect` republication corrects the device.
 - The no-replay test is probabilistic: 20 runs in one `go test`. The race it targets showed up in 1 run out of 3 before the fix.
 - `sprint-status.yaml` and A9 are not touched. Closing A9 and running A5 stay with Kevin, as the change proposal says.
+
+### Follow-up pass
+
+Status: done
+
+**Summary.** A follow-up review of the whole story diff, with all four layers, then patches. Reconnection now backs off across connections. The first attempt after a loss is immediate, then 2 s doubling up to 10 min, and the wait resets only after a connection that reached `OnConnected`. A `Disconnect` during a connection attempt returns within quiesce + `publishTimeout`, and attempts use the configured connect timeout. A loss reports every pending command as `ErrNotConnected`, so they are dropped, not retried. Also fixed: a late SUBACK on a lost connection no longer calls `OnConnected`, and `Connect` no longer calls paho under `mu`. Test-only wrappers removed; docs updated.
+
+**Files changed in this pass:**
+- `code/internal/mqtt/mqtt.go` -- backoff across connections, `nextWait`, attempt wait on `stop`, `lostGrace`, handler and lock fixes, comments.
+- `code/internal/mqtt/sender_test.go`, `mqtt_test.go` -- `ErrNotConnected` asserted on real losses; backoff growth, cap, immediate first reconnection, and Disconnect during a pending attempt; wrappers replaced.
+- `README.md`, `doc/known-behaviors.md` -- backoff as implemented, hand-off limit, resubscription rules.
+
+**Review findings breakdown.** 34 findings:
+- 15 patched: 10 medium and 5 low entries, grouped by root cause into the backoff, the Disconnect bound and the loss error kind.
+- 15 rejected, with reasons in the Review Triage Log. One of them goes to Kevin: the wording of acceptance 4 in `stories.yaml` ("AutoReconnect … follow") predates option 2.
+- 4 false. None deferred, none routed to Kevin.
+
+**Follow-up review recommendation: false.** This follow-up pass patched no high entry.
+
+**Verification performed (orchestrator, on `root@go`, final code):**
+- `gofmt -l .`, `go vet` (plain and `-tags integration`) and staticcheck v0.8.2 (both): no output.
+- `go test -race -count=1 ./...`: all ok.
+- `-race -count=5` on `internal/mqtt` and `internal/service`: ok.
+- `run-integration-tests.sh` against mosquitto: every package ok, e2e included.
+- Mutants, each reverted after the run:
+  - doubling removed: fails `TestNextWaitDoublesUpToTheCap` and `TestBackoffGrows…`.
+  - backoff always reset: fails `TestBackoffGrows…`.
+  - first reconnection not immediate: fails `TestFirstReconnectionAfterAHealthy…`.
+  - attempt wait ignoring `stop`: fails `TestDisconnectDuringAPendingConnectionAttempt`.
+  - `AutoReconnect` back on: fails the no-replay and options tests.
+  - `SetWriteTimeout` removed: fails the options and write-stall tests.
+
+**Residual risks:**
+- On a `Disconnect` during a connection attempt, paho's `Disconnect(0)` returns at once. Its internal goroutine waits for the attempt to finish (up to the connect timeout) and then closes the connection (`status.go:205-208`). The adapter's OnConnect handler sees `stopped` and calls nothing. So no adapter goroutine or handler outlives `Disconnect`, but one paho goroutine may.
+- A missing PUBACK on a live connection is reported 250 ms after `publishTimeout`.
+- The backoff test depends on timing (1.4 times growth margin); it passed in every run under `-race`.
