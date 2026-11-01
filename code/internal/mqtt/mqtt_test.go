@@ -14,7 +14,7 @@ import (
 
 func TestOptionsFollowTheAdapterContract(t *testing.T) {
 	c := New(Config{Host: "broker.local", Port: 1884, Username: "u", Password: "secret", ClientID: "e2m"})
-	o := c.connOptions([]string{"a"}, Handler{}, newConn(), true)
+	o := c.connOptions([]string{"a"}, Handler{}, newConn(1), true)
 	if !o.CleanSession || o.AutoReconnect || !o.ConnectRetry {
 		t.Errorf("CleanSession=%v AutoReconnect=%v ConnectRetry=%v", o.CleanSession, o.AutoReconnect, o.ConnectRetry)
 	}
@@ -30,7 +30,7 @@ func TestOptionsFollowTheAdapterContract(t *testing.T) {
 	if o.WriteTimeout != publishTimeout {
 		t.Errorf("WriteTimeout = %s, want %s", o.WriteTimeout, publishTimeout)
 	}
-	r := c.connOptions([]string{"a"}, Handler{}, newConn(), false)
+	r := c.connOptions([]string{"a"}, Handler{}, newConn(1), false)
 	if r.AutoReconnect || r.ConnectRetry || r.ConnectTimeout != DefaultConnectTimeout || r.WriteTimeout != publishTimeout {
 		t.Errorf("reconnection options: AutoReconnect=%v ConnectRetry=%v ConnectTimeout=%s WriteTimeout=%s", r.AutoReconnect, r.ConnectRetry, r.ConnectTimeout, r.WriteTimeout)
 	}
@@ -128,12 +128,44 @@ func (o orderClient) SubscribeMultiple(map[string]byte, paho.MessageHandler) pah
 func TestOnConnectCallsOnConnectingBeforeSubscribing(t *testing.T) {
 	var calls []string
 	h := Handler{
-		OnConnecting: func() { calls = append(calls, "connecting") },
-		OnConnected:  func() { calls = append(calls, "connected") },
+		OnConnecting: func(uint64) { calls = append(calls, "connecting") },
+		OnConnected:  func(uint64) { calls = append(calls, "connected") },
 	}
-	o := New(Config{}).connOptions([]string{"a"}, h, newConn(), true)
+	o := New(Config{}).connOptions([]string{"a"}, h, newConn(1), true)
 	o.OnConnect(orderClient{calls: &calls})
 	if got := strings.Join(calls, ","); got != "connecting,subscribe,connected" {
 		t.Errorf("order = %s", got)
+	}
+}
+
+// loseClient loses cn while the SUBACK is pending, then completes the token.
+type loseClient struct {
+	paho.Client
+	c  *Client
+	cn *conn
+}
+
+func (l loseClient) SubscribeMultiple(map[string]byte, paho.MessageHandler) paho.Token {
+	l.c.lose(l.cn)
+	return fakeToken{result: map[string]byte{"a": 1}}
+}
+
+// A SUBACK that completes after the connection was marked lost calls no
+// OnConnected, and the connection does not count as reached: the backoff keeps
+// growing even with no minimum uptime.
+func TestLateSubackOnALostConnectionIsNotConnected(t *testing.T) {
+	c := New(Config{})
+	cn := newConn(1)
+	called := false
+	h := Handler{OnConnected: func(uint64) { called = true }}
+	c.connOptions([]string{"a"}, h, cn, true).OnConnect(loseClient{c: c, cn: cn})
+	if called {
+		t.Error("OnConnected called for a lost connection")
+	}
+	if cn.connected.Load() {
+		t.Error("a lost connection counts as reached")
+	}
+	if got := waitAfter(cn, 2*time.Second, 2*time.Second, 0); got != 4*time.Second {
+		t.Errorf("waitAfter = %s, want the backoff to grow to 4s", got)
 	}
 }

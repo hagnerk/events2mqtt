@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/hagnerk/events2mqtt/code/internal/clock"
@@ -25,13 +26,13 @@ type Client interface {
 	// subscribes to topics and calls h.OnConnected.
 	Connect(topics []string, h mqtt.Handler) error
 	// Publish sends a command without blocking. It returns
-	// mqtt.ErrNotConnected at once when the connection is down, and an error
-	// naming the topic at once when the adapter queue is full (a failed
-	// attempt, retried); otherwise it
+	// mqtt.ErrNotConnected at once while the connection is down or not yet
+	// subscribed (before OnConnected), and an error naming the topic at once
+	// when the adapter queue is full (a failed attempt, retried); otherwise it
 	// returns nil and calls done once, from another goroutine, with the
-	// outcome, which is mqtt.ErrNotConnected when the connection was lost
-	// before the command was sent. In dry-run it returns nil and never calls
-	// done.
+	// outcome. done gets mqtt.ErrNotConnected for a command queued, or handed
+	// over but not acknowledged, at a connection loss or at Disconnect. In
+	// dry-run it returns nil and never calls done.
 	Publish(topic string, payload []byte, done func(error)) error
 	// Disconnect closes the connection cleanly.
 	Disconnect()
@@ -67,6 +68,11 @@ type Service struct {
 	seq        uint64
 	delivered  chan result
 	stopped    <-chan struct{}
+
+	// generation is the generation of the latest connection announced by
+	// OnConnecting (see mqtt.Handler). The handler writes it inside the paho
+	// callback; the loop reads it.
+	generation atomic.Uint64
 }
 
 // New returns a Service.
@@ -127,6 +133,7 @@ func (s *Service) Run(ctx context.Context) error {
 		mu         sync.Mutex
 		connecting bool
 		held       []event
+		latest     uint64
 	)
 	send := func(ev event) {
 		select {
@@ -135,25 +142,36 @@ func (s *Service) Run(ctx context.Context) error {
 		}
 	}
 	handler := mqtt.Handler{
-		OnConnecting: func() {
+		OnConnecting: func(gen uint64) {
 			mu.Lock()
 			defer mu.Unlock()
+			if gen < latest {
+				return
+			}
+			latest = gen
+			s.generation.Store(gen)
 			connecting = true
 			held = nil
 		},
-		OnMessage: func(topic string, payload []byte, retained bool) {
+		OnMessage: func(gen uint64, topic string, payload []byte, retained bool) {
 			ev := event{msg: engine.Message{Topic: topic, Payload: payload, Retained: retained}}
 			mu.Lock()
 			defer mu.Unlock()
+			if gen != latest {
+				return
+			}
 			if connecting {
 				held = append(held, ev)
 				return
 			}
 			send(ev)
 		},
-		OnConnected: func() {
+		OnConnected: func(gen uint64) {
 			mu.Lock()
 			defer mu.Unlock()
+			if gen != latest {
+				return
+			}
 			connecting = false
 			send(event{reconnect: true})
 			for _, ev := range held {
@@ -235,6 +253,8 @@ type delivery struct {
 	// waiting is true while the next send is due at due.
 	waiting bool
 	due     time.Time
+	// gen is the connection generation of the last send.
+	gen uint64
 }
 
 // loop is the only goroutine that reads or replaces s.state and s.deliveries.
@@ -307,6 +327,7 @@ func (s *Service) publish(p engine.Publication) {
 func (s *Service) transmit(d *delivery) {
 	d.attempt++
 	d.waiting = false
+	d.gen = s.generation.Load()
 	output, seq := d.output, d.seq
 	err := s.cfg.Client.Publish(d.topic, d.payload, func(err error) {
 		select {
@@ -359,8 +380,9 @@ func (s *Service) failed(d *delivery, err error) {
 	d.due = s.cfg.Clock.Now().Add(wait)
 }
 
-// resendDue sends again every command whose retry is due. It runs no Step and
-// saves nothing.
+// resendDue sends again every command whose retry is due, except one last
+// sent on an earlier connection, which is dropped. It runs no Step and saves
+// nothing.
 func (s *Service) resendDue() {
 	now := s.cfg.Clock.Now()
 	var due []*delivery
@@ -370,7 +392,14 @@ func (s *Service) resendDue() {
 		}
 	}
 	slices.SortFunc(due, func(a, b *delivery) int { return strings.Compare(a.output, b.output) })
+	gen := s.generation.Load()
 	for _, d := range due {
+		if d.gen < gen {
+			// Never across a reconnection: the Reconnect Step republishes.
+			s.log.Warn("command dropped while disconnected", "output", d.output, "topic", d.topic)
+			delete(s.deliveries, d.output)
+			continue
+		}
 		s.transmit(d)
 	}
 }

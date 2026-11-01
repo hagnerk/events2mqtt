@@ -62,16 +62,23 @@ type Config struct {
 
 // Handler receives what happens on the connection. Its functions are called
 // from paho goroutines and must only hand the event over to another goroutine.
+//
+// Every connection has a generation, passed to OnConnecting, OnMessage and
+// OnConnected: 1 for the first connection, then one more for each fresh paho
+// client the adapter builds (a failed reconnection attempt included). A newer
+// generation supersedes the older ones, whose callbacks may still run
+// afterwards and must be ignored.
 type Handler struct {
-	// OnMessage receives every incoming message, unchanged.
-	OnMessage func(topic string, payload []byte, retained bool)
+	// OnMessage receives every incoming message, unchanged, with the
+	// generation of the connection it arrived on.
+	OnMessage func(gen uint64, topic string, payload []byte, retained bool)
 	// OnConnecting is called first on every (re)connection, before the
 	// subscriptions are made, so before any retained message can arrive. Every
 	// OnMessage up to the matching OnConnected belongs to this connection.
-	OnConnecting func()
+	OnConnecting func(gen uint64)
 	// OnConnected is called after every (re)connection, once the
 	// subscriptions are in place.
-	OnConnected func()
+	OnConnected func(gen uint64)
 	// OnFatal is called when the subscriptions cannot be made.
 	OnFatal func(err error)
 }
@@ -82,6 +89,11 @@ type Client struct {
 	log  *slog.Logger
 	mu   sync.Mutex
 	paho paho.Client
+	// cur is the current connection, installed and cleared with paho; guarded
+	// by mu.
+	cur *conn
+	// gen is the generation of the latest connection built; guarded by mu.
+	gen uint64
 	// stopped is set by Disconnect; guarded by mu.
 	stopped bool
 
@@ -92,6 +104,11 @@ type Client struct {
 
 	// retryInterval separates the attempts of a reconnection.
 	retryInterval time.Duration
+	// minUptime is how long a connection must stay up after OnConnected for
+	// the reconnection backoff to reset.
+	minUptime time.Duration
+	// lostGrace is how long lostSoon waits; a field so that a test can lengthen it.
+	lostGrace time.Duration
 }
 
 // conn is one paho client and its life. A connection is never reused: after
@@ -103,11 +120,22 @@ type conn struct {
 	lost   chan struct{} // closed once, when the connection is lost
 	once   sync.Once
 	exited <-chan struct{} // closed when its sender returned; nil without sender
+	// gen is the generation of the connection (see Handler).
+	gen uint64
 	// connected is set when the connection reached OnConnected.
 	connected atomic.Bool
+	// connectedAt is the instant it reached OnConnected, written before
+	// connected is set. lostAt is the instant it was marked lost, written
+	// before lost is closed.
+	connectedAt time.Time
+	lostAt      time.Time
 }
 
-func newConn() *conn { return &conn{lost: make(chan struct{})} }
+func newConn(gen uint64) *conn { return &conn{gen: gen, lost: make(chan struct{})} }
+
+// minUptime is how long a connection must stay up after OnConnected for the
+// reconnection backoff to reset (paho's rule).
+const minUptime = 3 * time.Second
 
 // command is a publication waiting for the sender.
 type command struct {
@@ -136,7 +164,7 @@ func New(cfg Config) *Client {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
-	return &Client{cfg: cfg, log: log, queue: make(chan command, sendQueueSize), stop: make(chan struct{}), retryInterval: connectRetryInterval}
+	return &Client{cfg: cfg, log: log, queue: make(chan command, sendQueueSize), stop: make(chan struct{}), retryInterval: connectRetryInterval, minUptime: minUptime, lostGrace: lostGrace}
 }
 
 // connOptions builds the paho options of cn. AutoReconnect is off: the
@@ -167,7 +195,7 @@ func (c *Client) connOptions(topics []string, h Handler, cn *conn, first bool) *
 	opts.SetWriteTimeout(publishTimeout)
 	opts.SetDefaultPublishHandler(func(_ paho.Client, m paho.Message) {
 		if h.OnMessage != nil {
-			h.OnMessage(m.Topic(), append([]byte(nil), m.Payload()...), m.Retained())
+			h.OnMessage(cn.gen, m.Topic(), append([]byte(nil), m.Payload()...), m.Retained())
 		}
 	})
 	opts.SetConnectionLostHandler(func(_ paho.Client, err error) {
@@ -187,7 +215,7 @@ func (c *Client) connOptions(topics []string, h Handler, cn *conn, first bool) *
 		defer c.wg.Done()
 		c.log.Info("connected to the broker", "broker", net.JoinHostPort(c.cfg.Host, strconv.Itoa(c.cfg.Port)))
 		if h.OnConnecting != nil {
-			h.OnConnecting()
+			h.OnConnecting(cn.gen)
 		}
 		if err := subscribeUntil(cl, topics, c.stop); err != nil {
 			if c.isStopped() {
@@ -213,9 +241,10 @@ func (c *Client) connOptions(topics []string, h Handler, cn *conn, first bool) *
 			return
 		default:
 		}
+		cn.connectedAt = time.Now()
 		cn.connected.Store(true)
 		if h.OnConnected != nil {
-			h.OnConnected()
+			h.OnConnected(cn.gen)
 		}
 	})
 	return opts
@@ -303,15 +332,17 @@ func (c *Client) connectTimeout() time.Duration {
 }
 
 func (c *Client) Connect(topics []string, h Handler) error {
-	cn := newConn()
-	pc := paho.NewClient(c.connOptions(topics, h, cn, true))
-	cn.pc = pc
 	c.mu.Lock()
 	if c.stopped {
 		c.mu.Unlock()
 		return ErrNotConnected
 	}
+	c.gen++
+	cn := newConn(c.gen)
+	pc := paho.NewClient(c.connOptions(topics, h, cn, true))
+	cn.pc = pc
 	c.paho = pc
+	c.cur = cn
 	c.mu.Unlock()
 	timeout := c.connectTimeout()
 	tok := pc.Connect()
@@ -338,8 +369,10 @@ func (c *Client) Connect(topics []string, h Handler) error {
 
 // Publish queues a command for sending at QoS 1 without the retain flag and
 // never blocks: the caller's goroutine makes no blocking paho call (AD-17).
-// While the connection is down, or after Disconnect, it returns
-// ErrNotConnected, synchronously, and sends nothing. When the queue is full it
+// While the connection is down, or not yet subscribed (paho reports it open
+// from CONNACK, but the current connection has not reached OnConnected), or
+// after Disconnect, it returns ErrNotConnected, synchronously, and sends
+// nothing. When the queue is full it
 // returns an error naming the topic. Otherwise it returns nil and calls done
 // once, from another goroutine: with nil when the broker acknowledged the
 // command, with the error when the send failed or no PUBACK came within
@@ -363,7 +396,7 @@ func (c *Client) Publish(topic string, payload []byte, done func(error)) error {
 	// that was accepted. The send is non-blocking.
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.stopped || c.paho != pc {
+	if c.stopped || c.paho != pc || c.cur == nil || c.cur.pc != pc || !c.cur.connected.Load() {
 		return ErrNotConnected
 	}
 	select {
@@ -449,7 +482,7 @@ func (c *Client) lostSoon(pc paho.Client, lost <-chan struct{}) bool {
 	if !pc.IsConnectionOpen() {
 		return true
 	}
-	timer := time.NewTimer(lostGrace)
+	timer := time.NewTimer(c.lostGrace)
 	defer timer.Stop()
 	select {
 	case <-lost:
@@ -524,7 +557,13 @@ func (c *Client) lose(cn *conn) {
 	if c.paho == cn.pc {
 		c.paho = nil
 	}
-	cn.once.Do(func() { close(cn.lost) })
+	if c.cur == cn {
+		c.cur = nil
+	}
+	cn.once.Do(func() {
+		cn.lostAt = time.Now()
+		close(cn.lost)
+	})
 	c.mu.Unlock()
 }
 
@@ -535,7 +574,8 @@ func (c *Client) lose(cn *conn) {
 func (c *Client) run(cur *conn, topics []string, h Handler) {
 	defer c.wg.Done()
 	// wait is the delay before the next attempt: none after a connection that
-	// reached OnConnected, otherwise the backoff continues across connections.
+	// reached OnConnected and stayed up for minUptime, otherwise the backoff
+	// continues across connections.
 	var wait time.Duration
 	for {
 		select {
@@ -554,11 +594,7 @@ func (c *Client) run(cur *conn, topics []string, h Handler) {
 		}
 		c.drain()
 		cur.pc.Disconnect(0)
-		if cur.connected.Load() {
-			wait = 0
-		} else {
-			wait = nextWait(wait, c.retryInterval)
-		}
+		wait = waitAfter(cur, wait, c.retryInterval, c.minUptime)
 		if cur, wait = c.reconnect(topics, h, wait); cur == nil {
 			return
 		}
@@ -573,6 +609,16 @@ func (c *Client) closeIfLost(cn *conn) {
 		cn.pc.Disconnect(0)
 	default:
 	}
+}
+
+// waitAfter is the delay before the attempt that follows the lost connection
+// cn: none when it reached OnConnected and stayed up at least minUptime, from
+// that instant to the loss; otherwise the backoff continues.
+func waitAfter(cn *conn, wait, base, minUptime time.Duration) time.Duration {
+	if cn.connected.Load() && cn.lostAt.Sub(cn.connectedAt) >= minUptime {
+		return 0
+	}
+	return nextWait(wait, base)
 }
 
 // nextWait is the delay after a failed attempt or a connection that never
@@ -601,18 +647,20 @@ func (c *Client) reconnect(topics []string, h Handler, wait time.Duration) (*con
 			}
 		}
 		c.log.Info("reconnecting to the broker")
-		cn := newConn()
-		cn.pc = paho.NewClient(c.connOptions(topics, h, cn, false))
 		// Install the client before connecting, as Connect does: paho calls
 		// OnConnect, and so the Reconnect publications, before the connect
-		// token completes. Publish queues them once the connection is open,
-		// and the sender started below sends them.
+		// token completes. Publish queues them once the connection has reached
+		// OnConnected, and the sender started below sends them.
 		c.mu.Lock()
 		if c.stopped {
 			c.mu.Unlock()
 			return nil, wait
 		}
+		c.gen++
+		cn := newConn(c.gen)
+		cn.pc = paho.NewClient(c.connOptions(topics, h, cn, false))
 		c.paho = cn.pc
+		c.cur = cn
 		c.mu.Unlock()
 		tok := cn.pc.Connect()
 		select {

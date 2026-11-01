@@ -46,9 +46,7 @@ func stalledBroker(t *testing.T) int {
 func TestPublishNeverBlocksOnAStalledBroker(t *testing.T) {
 	port := stalledBroker(t)
 	c := New(Config{Host: "127.0.0.1", Port: port, ClientID: "stall", ConnectTimeout: 5 * time.Second})
-	if err := c.Connect(nil, Handler{}); err != nil {
-		t.Fatal(err)
-	}
+	connectAndWait(t, c)
 	t.Cleanup(c.Disconnect)
 
 	payload := make([]byte, 1<<20)

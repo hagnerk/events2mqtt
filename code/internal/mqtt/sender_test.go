@@ -79,7 +79,11 @@ func (s *senderClient) sent() []string {
 // startedClient returns a Client whose sender drives fake.
 func startedClient(fake *senderClient) *Client {
 	c := New(Config{})
+	cn := newConn(1)
+	cn.pc = fake
+	cn.connected.Store(true)
 	c.paho = fake
+	c.cur = cn
 	c.startSender(fake, nil)
 	return c
 }
@@ -257,9 +261,7 @@ func TestWriteStallLosesTheConnection(t *testing.T) {
 	var logs lockedBuffer
 	c := New(Config{Host: "127.0.0.1", Port: port, ClientID: "ws", ConnectTimeout: 5 * time.Second,
 		Log: slog.New(slog.NewTextHandler(&logs, nil))})
-	if err := c.Connect(nil, Handler{}); err != nil {
-		t.Fatal(err)
-	}
+	connectAndWait(t, c)
 	t.Cleanup(c.Disconnect)
 	payload := make([]byte, 1<<20)
 	errs := make(chan error, 64)
@@ -288,9 +290,7 @@ func TestWriteStallLosesTheConnection(t *testing.T) {
 func TestDisconnectReturnsOnAStalledBroker(t *testing.T) {
 	port := stalledBroker(t)
 	c := New(Config{Host: "127.0.0.1", Port: port, ClientID: "dc", ConnectTimeout: 5 * time.Second})
-	if err := c.Connect(nil, Handler{}); err != nil {
-		t.Fatal(err)
-	}
+	connectAndWait(t, c)
 	payload := make([]byte, 1<<20)
 	for range 64 {
 		if err := c.Publish("cmd/dc", payload, func(error) {}); err != nil {
@@ -402,9 +402,7 @@ func serveCode(conn net.Conn, mu *sync.Mutex, got *[]string, code func() int) {
 func TestCommandsReachTheBrokerInPublishOrder(t *testing.T) {
 	port, topics := recordingBroker(t)
 	c := New(Config{Host: "127.0.0.1", Port: port, ClientID: "order", ConnectTimeout: 5 * time.Second})
-	if err := c.Connect(nil, Handler{}); err != nil {
-		t.Fatal(err)
-	}
+	connectAndWait(t, c)
 	t.Cleanup(c.Disconnect)
 	ch, mk := results(10)
 	var want []string
@@ -499,7 +497,9 @@ func TestCommandsQueuedBeforeAConnectionLossNeverReachTheNextConnection(t *testi
 			connected := make(chan struct{}, 4)
 			c := New(Config{Host: "127.0.0.1", Port: port, ClientID: "replay", ConnectTimeout: 5 * time.Second})
 			c.retryInterval = 50 * time.Millisecond
-			if err := c.Connect(nil, Handler{OnConnected: func() { connected <- struct{}{} }}); err != nil {
+			// Under load paho can take longer than the default grace to report the loss.
+			c.lostGrace = 2 * time.Second
+			if err := c.Connect(nil, Handler{OnConnected: func(uint64) { connected <- struct{}{} }}); err != nil {
 				t.Fatal(err)
 			}
 			t.Cleanup(c.Disconnect)
@@ -589,7 +589,7 @@ func TestResubscribeTimeoutReconnectsInsteadOfFailing(t *testing.T) {
 	var connected, fatal atomic.Int32
 	c := New(Config{Host: "127.0.0.1", Port: l.Addr().(*net.TCPAddr).Port, ClientID: "resub", ConnectTimeout: 5 * time.Second})
 	c.retryInterval = 50 * time.Millisecond
-	h := Handler{OnConnected: func() { connected.Add(1) }, OnFatal: func(error) { fatal.Add(1) }}
+	h := Handler{OnConnected: func(uint64) { connected.Add(1) }, OnFatal: func(error) { fatal.Add(1) }}
 	if err := c.Connect([]string{"a"}, h); err != nil {
 		t.Fatal(err)
 	}
@@ -646,7 +646,7 @@ func TestPublishFromOnConnectedAfterAReconnection(t *testing.T) {
 			var c *Client
 			var connected atomic.Int32
 			errs := make(chan error, 1)
-			h := Handler{OnConnected: func() {
+			h := Handler{OnConnected: func(uint64) {
 				if connected.Add(1) == 2 {
 					errs <- c.Publish("rc", []byte("x"), func(error) {})
 				}
@@ -724,7 +724,7 @@ func TestResubscribeRefusalIsFatal(t *testing.T) {
 	var connected, fatal atomic.Int32
 	c := New(Config{Host: "127.0.0.1", Port: l.Addr().(*net.TCPAddr).Port, ClientID: "refuse", ConnectTimeout: 5 * time.Second})
 	c.retryInterval = 20 * time.Millisecond
-	h := Handler{OnConnected: func() { connected.Add(1) }, OnFatal: func(error) { fatal.Add(1) }}
+	h := Handler{OnConnected: func(uint64) { connected.Add(1) }, OnFatal: func(error) { fatal.Add(1) }}
 	if err := c.Connect([]string{"a"}, h); err != nil {
 		t.Fatal(err)
 	}
@@ -779,8 +779,8 @@ func TestDisconnectDuringAPendingSubscriptionCallsNoHandler(t *testing.T) {
 	subBroker(t, l, &mu, &got, &accepted, make(chan net.Conn, 8), func(int) int { return -1 })
 	var connecting, after atomic.Int32
 	h := Handler{
-		OnConnecting: func() { connecting.Add(1) },
-		OnConnected:  func() { after.Add(1) },
+		OnConnecting: func(uint64) { connecting.Add(1) },
+		OnConnected:  func(uint64) { after.Add(1) },
 		OnFatal:      func(error) { after.Add(1) },
 	}
 	c := New(Config{Host: "127.0.0.1", Port: l.Addr().(*net.TCPAddr).Port, ClientID: "pending", ConnectTimeout: 5 * time.Second})
@@ -820,7 +820,7 @@ func TestReconnectionSurvivesAFailedAttempt(t *testing.T) {
 	var connected atomic.Int32
 	c := New(Config{Host: "127.0.0.1", Port: port, ClientID: "failed", ConnectTimeout: 5 * time.Second})
 	c.retryInterval = 20 * time.Millisecond
-	if err := c.Connect(nil, Handler{OnConnected: func() { connected.Add(1) }}); err != nil {
+	if err := c.Connect(nil, Handler{OnConnected: func(uint64) { connected.Add(1) }}); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(c.Disconnect)
@@ -874,7 +874,7 @@ func TestDisconnectWhileTheBrokerIsDown(t *testing.T) {
 	var connected atomic.Int32
 	c := New(Config{Host: "127.0.0.1", Port: l.Addr().(*net.TCPAddr).Port, ClientID: "down", ConnectTimeout: 5 * time.Second})
 	c.retryInterval = 20 * time.Millisecond
-	if err := c.Connect(nil, Handler{OnConnected: func() { connected.Add(1) }}); err != nil {
+	if err := c.Connect(nil, Handler{OnConnected: func(uint64) { connected.Add(1) }}); err != nil {
 		t.Fatal(err)
 	}
 	eventually(t, "the first connection", func() bool { return connected.Load() == 1 })
@@ -967,11 +967,13 @@ func TestFirstReconnectionAfterAHealthyConnectionIsImmediate(t *testing.T) {
 	var connected atomic.Int32
 	c := New(Config{Host: "127.0.0.1", Port: l.Addr().(*net.TCPAddr).Port, ClientID: "healthy", ConnectTimeout: 5 * time.Second})
 	c.retryInterval = 2 * time.Second
-	if err := c.Connect([]string{"a"}, Handler{OnConnected: func() { connected.Add(1) }}); err != nil {
+	c.minUptime = 50 * time.Millisecond
+	if err := c.Connect([]string{"a"}, Handler{OnConnected: func(uint64) { connected.Add(1) }}); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(c.Disconnect)
 	eventually(t, "the first subscription", func() bool { return connected.Load() == 1 })
+	time.Sleep(300 * time.Millisecond) // longer than minUptime
 	dropped := time.Now()
 	(<-conns).Close()
 	eventually(t, "the second connection", func() bool { return second.Load() != 0 })
@@ -1012,7 +1014,7 @@ func TestDisconnectDuringAPendingConnectionAttempt(t *testing.T) {
 	})
 	var connected atomic.Int32
 	c := New(Config{Host: "127.0.0.1", Port: l.Addr().(*net.TCPAddr).Port, ClientID: "pendingattempt", ConnectTimeout: 5 * time.Second})
-	if err := c.Connect(nil, Handler{OnConnected: func() { connected.Add(1) }}); err != nil {
+	if err := c.Connect(nil, Handler{OnConnected: func(uint64) { connected.Add(1) }}); err != nil {
 		t.Fatal(err)
 	}
 	eventually(t, "the first connection", func() bool { return connected.Load() == 1 })
@@ -1023,5 +1025,249 @@ func TestDisconnectDuringAPendingConnectionAttempt(t *testing.T) {
 	bound := disconnectQuiesce*time.Millisecond + publishTimeout + time.Second
 	if d := time.Since(start); d > bound {
 		t.Errorf("Disconnect took %s, bound %s", d, bound)
+	}
+}
+
+// connectAndWait connects c with no subscription and waits for OnConnected:
+// paho runs OnConnect in its own goroutine, so it may still be running when
+// Connect returns, and Publish refuses commands until it ends.
+func connectAndWait(t *testing.T, c *Client) {
+	t.Helper()
+	connected := make(chan struct{}, 4)
+	if err := c.Connect(nil, Handler{OnConnected: func(uint64) { connected <- struct{}{} }}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-connected:
+	case <-time.After(5 * time.Second):
+		t.Fatal("OnConnected was not called")
+	}
+}
+
+// publishPacket is a QoS 0 PUBLISH of a broker to its client.
+func publishPacket(topic string) []byte {
+	n := 2 + len(topic)
+	p := []byte{0x30, byte(n), byte(len(topic) >> 8), byte(len(topic))}
+	return append(p, topic...)
+}
+
+// Every connection has a generation, 1 then one more per fresh client, and
+// the three callbacks receive it.
+func TestCallbacksReceiveTheGenerationOfTheirConnection(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { l.Close() })
+	var mu sync.Mutex
+	var got []string
+	accepted := 0
+	conns := make(chan net.Conn, 8)
+	go func() {
+		for {
+			conn, err := l.Accept()
+			if err != nil {
+				return
+			}
+			mu.Lock()
+			accepted++
+			n := accepted
+			mu.Unlock()
+			conns <- conn
+			go serveCode(conn, &mu, &got, func() int {
+				conn.Write(publishPacket("m/" + strconv.Itoa(n)))
+				return 1
+			})
+		}
+	}()
+	t.Cleanup(func() {
+		for {
+			select {
+			case c := <-conns:
+				c.Close()
+			default:
+				return
+			}
+		}
+	})
+	var hmu sync.Mutex
+	var connecting, connected []uint64
+	messages := map[string]uint64{}
+	h := Handler{
+		OnConnecting: func(g uint64) { hmu.Lock(); connecting = append(connecting, g); hmu.Unlock() },
+		OnConnected:  func(g uint64) { hmu.Lock(); connected = append(connected, g); hmu.Unlock() },
+		OnMessage:    func(g uint64, topic string, _ []byte, _ bool) { hmu.Lock(); messages[topic] = g; hmu.Unlock() },
+	}
+	c := New(Config{Host: "127.0.0.1", Port: l.Addr().(*net.TCPAddr).Port, ClientID: "gen", ConnectTimeout: 5 * time.Second})
+	c.retryInterval = 20 * time.Millisecond
+	if err := c.Connect([]string{"a"}, h); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(c.Disconnect)
+	count := func() int { hmu.Lock(); defer hmu.Unlock(); return len(connected) }
+	eventually(t, "the first OnConnected", func() bool { return count() == 1 })
+	(<-conns).Close()
+	eventually(t, "the second OnConnected", func() bool { return count() == 2 })
+	eventually(t, "both messages", func() bool { hmu.Lock(); defer hmu.Unlock(); return len(messages) == 2 })
+	hmu.Lock()
+	defer hmu.Unlock()
+	if !slices.Equal(connecting, []uint64{1, 2}) || !slices.Equal(connected, []uint64{1, 2}) {
+		t.Errorf("OnConnecting %v, OnConnected %v; want [1 2] each", connecting, connected)
+	}
+	if messages["m/1"] != 1 || messages["m/2"] != 2 {
+		t.Errorf("message generations = %v", messages)
+	}
+}
+
+// paho reports the connection open from CONNACK, but Publish refuses commands
+// until the connection reached OnConnected (the SUBACK).
+func TestPublishIsRefusedUntilOnConnected(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { l.Close() })
+	var mu sync.Mutex
+	var got []string
+	release := make(chan struct{})
+	conns := make(chan net.Conn, 1)
+	go func() {
+		conn, err := l.Accept()
+		if err != nil {
+			return
+		}
+		conns <- conn
+		serve(conn, &mu, &got, func() bool { <-release; return true })
+	}()
+	t.Cleanup(func() {
+		select {
+		case c := <-conns:
+			c.Close()
+		default:
+		}
+	})
+	connected := make(chan struct{}, 1)
+	c := New(Config{Host: "127.0.0.1", Port: l.Addr().(*net.TCPAddr).Port, ClientID: "gate", ConnectTimeout: 5 * time.Second})
+	if err := c.Connect([]string{"a"}, Handler{OnConnected: func(uint64) { connected <- struct{}{} }}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(c.Disconnect)
+	if !c.client().IsConnectionOpen() {
+		t.Fatal("paho does not report the connection open after CONNACK")
+	}
+	if err := c.Publish("early", []byte("x"), func(error) {}); !errors.Is(err, ErrNotConnected) {
+		t.Fatalf("Publish before the SUBACK = %v, want ErrNotConnected", err)
+	}
+	close(release)
+	select {
+	case <-connected:
+	case <-time.After(5 * time.Second):
+		t.Fatal("OnConnected was not called")
+	}
+	delivered := make(chan error, 1)
+	if err := c.Publish("late", []byte("x"), func(err error) { delivered <- err }); err != nil {
+		t.Fatalf("Publish after OnConnected = %v", err)
+	}
+	select {
+	case err := <-delivered:
+		if err != nil {
+			t.Errorf("done = %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the command was not acknowledged")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if !slices.Equal(got, []string{"late"}) {
+		t.Errorf("broker received %v, want [late]", got)
+	}
+}
+
+// A broker that drops every connection right after the SUBACK makes the
+// connections flap: each one reached OnConnected but stayed up less than
+// minUptime, so the gaps between attempts grow.
+func TestBackoffGrowsWhileConnectionsDropRightAfterSuback(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { l.Close() })
+	var mu sync.Mutex
+	var times []time.Time
+	go func() {
+		for {
+			conn, err := l.Accept()
+			if err != nil {
+				return
+			}
+			mu.Lock()
+			times = append(times, time.Now())
+			mu.Unlock()
+			go func() {
+				defer conn.Close()
+				for {
+					typ, body, err := readPacket(conn)
+					if err != nil {
+						return
+					}
+					switch typ {
+					case 1:
+						conn.Write(connack)
+					case 8:
+						conn.Write([]byte{0x90, 0x03, body[0], body[1], 1})
+						return
+					}
+				}
+			}()
+		}
+	}()
+	var connected atomic.Int32
+	c := New(Config{Host: "127.0.0.1", Port: l.Addr().(*net.TCPAddr).Port, ClientID: "flap", ConnectTimeout: 5 * time.Second})
+	c.retryInterval = 300 * time.Millisecond
+	c.minUptime = time.Minute
+	if err := c.Connect([]string{"a"}, Handler{OnConnected: func(uint64) { connected.Add(1) }}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(c.Disconnect)
+	eventually(t, "four connections", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(times) >= 4
+	})
+	if connected.Load() == 0 {
+		t.Error("the connections never reached OnConnected: the test proves nothing")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	g1, g2, g3 := times[1].Sub(times[0]), times[2].Sub(times[1]), times[3].Sub(times[2])
+	// Nominal gaps 300, 600 and 1200 ms; the margin absorbs scheduling jitter.
+	if !(g2 > g1 && g3 > g2 && g3 > g1*2) {
+		t.Errorf("gaps %s, %s, %s: not growing", g1, g2, g3)
+	}
+}
+
+func TestWaitAfterResetsOnlyAfterTheMinimumUptime(t *testing.T) {
+	base, up := 2*time.Second, 3*time.Second
+	at := time.Now()
+	cn := func(connected bool, uptime time.Duration) *conn {
+		cn := newConn(1)
+		cn.connectedAt = at
+		cn.lostAt = at.Add(uptime)
+		cn.connected.Store(connected)
+		return cn
+	}
+	for _, tc := range []struct {
+		name string
+		cn   *conn
+		want time.Duration
+	}{
+		{"never connected", cn(false, time.Hour), 4 * time.Second},
+		{"too short", cn(true, up-time.Millisecond), 4 * time.Second},
+		{"long enough", cn(true, up), 0},
+		{"lost before the mark", cn(true, -time.Second), 4 * time.Second},
+	} {
+		if got := waitAfter(tc.cn, base, base, up); got != tc.want {
+			t.Errorf("%s: waitAfter = %s, want %s", tc.name, got, tc.want)
+		}
 	}
 }

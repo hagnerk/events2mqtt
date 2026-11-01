@@ -77,7 +77,9 @@ type fakeClient struct {
 	dones          chan func(error)
 	attempts       int
 	manual         bool
-	store          *fakeStore
+	// gen is the generation deliver reports.
+	gen   uint64
+	store *fakeStore
 }
 
 func (f *fakeClient) Connect(topics []string, h mqtt.Handler) error {
@@ -91,8 +93,8 @@ func (f *fakeClient) Connect(topics []string, h mqtt.Handler) error {
 	if f.manual {
 		return nil
 	}
-	h.OnConnecting()
-	h.OnConnected()
+	h.OnConnecting(1)
+	h.OnConnected(1)
 	return nil
 }
 
@@ -124,7 +126,17 @@ func (f *fakeClient) h() mqtt.Handler {
 }
 
 func (f *fakeClient) deliver(topic, payload string, retained bool) {
-	f.h().OnMessage(topic, []byte(payload), retained)
+	f.deliverGen(f.currentGen(), topic, payload, retained)
+}
+
+func (f *fakeClient) deliverGen(gen uint64, topic, payload string, retained bool) {
+	f.h().OnMessage(gen, topic, []byte(payload), retained)
+}
+
+func (f *fakeClient) currentGen() uint64 {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.gen
 }
 
 func (f *fakeClient) setPublishErr(err error) {
@@ -215,7 +227,7 @@ func run(t *testing.T, o options) *harness {
 		t.Fatal(warns)
 	}
 	st := &fakeStore{}
-	client := &fakeClient{published: make(chan pub, 100), dones: make(chan func(error), 100), store: st, connectErr: o.connectErr, manual: o.manual}
+	client := &fakeClient{published: make(chan pub, 100), dones: make(chan func(error), 100), store: st, connectErr: o.connectErr, manual: o.manual, gen: 1}
 	logs := &lockedBuffer{}
 	h := &harness{t: t, client: client, store: st, clock: clock.NewForged(start), logs: logs, done: make(chan error, 1)}
 	log := slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{
@@ -343,7 +355,7 @@ func TestDeadlineReleasesAHold(t *testing.T) {
 func TestReconnectPublishesEveryOutputOnce(t *testing.T) {
 	h := run(t, options{})
 	h.expect(boilerOff, lightOff)
-	h.client.h().OnConnected()
+	h.client.h().OnConnected(1)
 	h.expect(boilerOff, lightOff)
 	h.client.deliver("t/switch", `{"action":"single"}`, false)
 	h.expect(lightOn)
@@ -357,7 +369,7 @@ func TestOutageCommandsAreDropped(t *testing.T) {
 	waitFor(t, "the drop warning", func() bool { return strings.Contains(h.logs.String(), "dropped while disconnected") })
 	// The broker comes back: the Reconnect Step republishes the outputs.
 	h.client.setPublishErr(nil)
-	h.client.h().OnConnected()
+	h.client.h().OnConnected(1)
 	h.expect(boilerOn, lightOff)
 }
 
@@ -544,9 +556,9 @@ func TestRetainedMessageWaitsForTheReconnectStep(t *testing.T) {
 	h := run(t, options{manual: true})
 	waitFor(t, "Connect", func() bool { return h.client.h().OnMessage != nil })
 	hd := h.client.h()
-	hd.OnConnecting()
+	hd.OnConnecting(1)
 	h.client.deliver("t/valve", `{"state":"heat"}`, true)
-	hd.OnConnected()
+	hd.OnConnected(1)
 	// Reconnect first (every output at its initial decision), then the message.
 	h.expect(boilerOff, lightOff, boilerOn)
 }
@@ -555,9 +567,9 @@ func TestMessagesAfterOnConnectedKeepTheirOrder(t *testing.T) {
 	h := run(t, options{manual: true})
 	waitFor(t, "Connect", func() bool { return h.client.h().OnMessage != nil })
 	hd := h.client.h()
-	hd.OnConnecting()
+	hd.OnConnecting(1)
 	h.client.deliver("t/valve", `{"state":"heat"}`, true)
-	hd.OnConnected()
+	hd.OnConnected(1)
 	h.client.deliver("t/switch", `{"action":"single"}`, false)
 	h.expect(boilerOff, lightOff, boilerOn, lightOn)
 }
@@ -668,7 +680,7 @@ func TestNoRetryWhileDisconnected(t *testing.T) {
 	}
 	// The Reconnect republishes.
 	h.client.setPublishErr(nil)
-	h.client.h().OnConnected()
+	h.client.h().OnConnected(1)
 	h.expect(boilerOff, lightOff)
 }
 
@@ -728,4 +740,63 @@ func TestQueueFullSchedulesARetry(t *testing.T) {
 	h.client.setPublishErr(nil)
 	h.clock.Advance(2 * time.Second)
 	h.expect(boilerOn)
+}
+
+// A callback of a superseded generation reaches neither the loop nor the
+// Reconnect: exactly one Reconnect follows OnConnected(2), and the message of
+// generation 1 never runs (it would publish boilerOn before lightOn).
+func TestSupersededGenerationIsIgnored(t *testing.T) {
+	h := run(t, options{manual: true})
+	waitFor(t, "Connect", func() bool { return h.client.h().OnMessage != nil })
+	hd := h.client.h()
+	hd.OnConnecting(1)
+	hd.OnConnecting(2)
+	hd.OnConnected(1)
+	h.client.deliverGen(1, "t/valve", `{"state":"heat"}`, false)
+	hd.OnConnected(2)
+	h.client.deliverGen(2, "t/switch", `{"action":"single"}`, false)
+	h.expect(boilerOff, lightOff, lightOn)
+	if len(h.client.published) != 0 {
+		t.Errorf("unexpected publications: %d", len(h.client.published))
+	}
+}
+
+// A message held for a connection that was superseded before it reached
+// OnConnected is not replayed by the next connection.
+func TestHeldMessageOfASupersededConnectionIsNotReplayed(t *testing.T) {
+	h := run(t, options{manual: true})
+	waitFor(t, "Connect", func() bool { return h.client.h().OnMessage != nil })
+	hd := h.client.h()
+	hd.OnConnecting(1)
+	h.client.deliverGen(1, "t/valve", `{"state":"heat"}`, true) // held
+	hd.OnConnecting(2)
+	hd.OnConnected(2)
+	h.client.deliverGen(2, "t/switch", `{"action":"single"}`, false)
+	h.expect(boilerOff, lightOff, lightOn)
+}
+
+// A delivery left waiting on generation 1 is dropped, not resent, when its
+// retry falls due after generation 2 was announced and before its Reconnect
+// event is processed.
+func TestRetryNeverCrossesAReconnection(t *testing.T) {
+	h := run(t, options{})
+	h.expect(boilerOff, lightOff)
+	h.nextDone()(nil)
+	h.nextDone()(errors.New("timeout")) // light waits for a retry at +2 s
+	h.waitDeadline(2 * time.Second)
+	hd := h.client.h()
+	hd.OnConnecting(2)
+	h.clock.Advance(2 * time.Second)
+	waitFor(t, "the drop warning", func() bool { return strings.Contains(h.logs.String(), "dropped while disconnected") })
+	if n := h.attempts(); n != 2 {
+		t.Errorf("sends = %d, want 2: the retry crossed the reconnection", n)
+	}
+	if len(h.client.published) != 0 {
+		t.Error("the retry was sent on the next connection")
+	}
+	if _, ok := h.clock.NextDeadline(); ok {
+		t.Error("a retry is still armed after the drop")
+	}
+	hd.OnConnected(2)
+	h.expect(boilerOff, lightOff)
 }
