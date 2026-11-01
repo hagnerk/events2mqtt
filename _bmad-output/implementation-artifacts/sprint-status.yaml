@@ -175,5 +175,5 @@ action_items:
     action: "B7: refresh the mosquitto dev container SSH host key and run the broker-restart
       check"
     owner: "Kevin"
-    status: open
+    status: done  # host key checked on 2026-11-01; broker restart: reconnected after one refused attempt and a 2 s wait, resubscribed, republished all 5 outputs
     ref: "_bmad-output/implementation-artifacts/epic-1-retro-2026-11-01.md"
