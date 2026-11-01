@@ -1,0 +1,14 @@
+# Team overrides for bmad-build (Events2mqtt).
+# Origin: epic 1 retrospective, action items A7 and A8
+# (_bmad-output/implementation-artifacts/epic-1-retro-2026-10-19.md).
+
+[workflow]
+
+persistent_facts = [
+  "A7: an epic story (story_key is set) never takes the oneshot route, and its review step runs every configured review layer, whatever the story type or what it touches.",
+  "A8: before you route any review finding to `defer` or `reject`, check it against the CAP success criteria in {project-root}/_bmad-output/specs/spec-config-handling/SPEC.md and the AD rules in {project-root}/_bmad-output/specs/spec-config-handling/ARCHITECTURE-SPINE.md. If leaving it unfixed means a CAP criterion or an AD rule does not hold (even partially, even if documented), do not rate it yourself: stop, quote the criterion or rule, and ask the user to choose between fixing it now, amending the CAP or AD, or accepting a documented gap.",
+]
+
+on_complete = """
+A7 artifact gate: check that {spec_file} has a full `baseline_revision`, at least one Given/When/Then acceptance criterion with every task marked `[x]`, and a Review Triage Log entry from this run. If any is missing, set its status back to `in-review`, keep the sprint status at `review`, and tell the user which items are missing.
+"""

@@ -57,6 +57,7 @@ flowchart TD
   cmd --> engine
   cmd --> store
   cmd --> clock
+  cmd --> mqtt
   service --> engine
   service --> store
   service --> mqtt
@@ -115,7 +116,7 @@ flowchart TD
 - **Binds:** CAP-7, `internal/engine`
 - **Prevents:** functions returning (value, deadline) pairs that break `&&`, `not` and `any()`, a missed wake-up with no safety tick to catch it, and a busy loop.
 - **Rule:**
-  - **Collection:** `Step` creates a fresh evaluation context per call. It holds the context in an `expr:"-"` field of the env struct; time functions and the `Elapsed` comparison overloads are methods on that struct. They return plain values and call `report(t)`.
+  - **Collection:** `Step` creates a fresh evaluation context per call. The expr env is a map of the readable names plus a reserved `$ctx` entry that holds the context; no expression can write that name. Variable names are dynamic, so the env cannot be a struct, and expr does not resolve methods on a map: the time functions and the `Elapsed` comparison overloads are registered as a function table and receive the context as their first argument. They return plain values and call `report(t)`.
   - **Sources:** the comparison overloads report, and so do `min_on`/`min_off` hold expiry and latch `reset_after` expiry.
   - **Minimum:** the context keeps only the minimum, and `Step` returns it; the loop never sees the context.
   - **Timing:** a reported deadline is strictly after `now`. It may be early, never late. `<=` reports the crossing instant + 1 ns, `time_between` is the range [start, end), and a hold lasts while `now < changed_at + min`.

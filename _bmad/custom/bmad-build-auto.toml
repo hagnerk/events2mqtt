@@ -1,0 +1,20 @@
+# Team overrides for bmad-build-auto (Events2mqtt).
+# Origin: epic 1 retrospective, action items A7 and A8
+# (_bmad-output/implementation-artifacts/epic-1-retro-2026-10-19.md).
+
+[workflow]
+
+persistent_facts = [
+  "A7: review is mandatory for every story, whatever its type (feature, bugfix, refactor, chore) and whatever it touches (code, CI workflows, release scripts, documentation). Step 04 runs every configured review layer. A story never skips review because it looks small or non-code.",
+  "A8: a deferral that contradicts the spec is not yours to rate. Before you route any review finding to `defer` or `reject`, check it against the success criteria of every CAP in {project-root}/_bmad-output/specs/spec-config-handling/SPEC.md and the rules of every AD in {project-root}/_bmad-output/specs/spec-config-handling/ARCHITECTURE-SPINE.md. If the finding, left unfixed, means a CAP success criterion or an AD rule does not hold (even partially, even for one trigger out of several, even if the gap is documented), do not defer it, reject it or give it a severity. Record it in the Review Triage Log with the route `human`, then HALT with status `blocked` and blocking condition `deferral contradicts <CAP-n|AD-n>: needs a human decision`. Under `## Auto Run Result`, write the finding, the criterion or rule it contradicts (quoted), every trigger you know of, and the options: fix in this story, amend the CAP or AD, or accept a documented gap.",
+]
+
+on_complete = """
+A7 artifact gate. Run it only when the final status is `done`; for any other status, exit normally.
+Check {spec_file}:
+1. Frontmatter `baseline_revision` holds a full commit identifier (not empty, not `NO_VCS`).
+2. `## Tasks & Acceptance` has at least one acceptance criterion in Given/When/Then form, and every task is marked `[x]`.
+3. `## Review Triage Log` has entries from this pass, or a line stating that the review layers returned no surviving finding.
+4. `## Auto Run Result` states the verification that ran and the review result, not a single line.
+If any check fails, set `status: blocked` in the frontmatter, append `Blocking condition: incomplete story artifact: <failed checks>` under `## Auto Run Result`, commit that change alone with the message `Block story <story_id>: incomplete story artifact.`, and report the final status as `blocked`, not `done`. Never fill in a missing section just to pass the gate.
+"""
