@@ -15,7 +15,7 @@ import (
 func TestOptionsFollowTheAdapterContract(t *testing.T) {
 	c := New(Config{Host: "broker.local", Port: 1884, Username: "u", Password: "secret", ClientID: "e2m"})
 	o := c.options([]string{"a"}, Handler{})
-	if !o.CleanSession || !o.AutoReconnect || !o.ConnectRetry {
+	if !o.CleanSession || o.AutoReconnect || !o.ConnectRetry {
 		t.Errorf("CleanSession=%v AutoReconnect=%v ConnectRetry=%v", o.CleanSession, o.AutoReconnect, o.ConnectRetry)
 	}
 	if len(o.Servers) != 1 || o.Servers[0].Host != "broker.local:1884" {
@@ -26,6 +26,13 @@ func TestOptionsFollowTheAdapterContract(t *testing.T) {
 	}
 	if !o.Order {
 		t.Error("message order is not preserved")
+	}
+	if o.WriteTimeout != publishTimeout {
+		t.Errorf("WriteTimeout = %s, want %s", o.WriteTimeout, publishTimeout)
+	}
+	r := c.connOptions([]string{"a"}, Handler{}, newConn(), false)
+	if r.AutoReconnect || r.ConnectRetry || r.ConnectTimeout != reconnectAttemptTimeout || r.WriteTimeout != publishTimeout {
+		t.Errorf("reconnection options: AutoReconnect=%v ConnectRetry=%v ConnectTimeout=%s WriteTimeout=%s", r.AutoReconnect, r.ConnectRetry, r.ConnectTimeout, r.WriteTimeout)
 	}
 }
 
@@ -89,6 +96,10 @@ func TestSubscribeChecksTheSubackPerTopic(t *testing.T) {
 	if err == nil || err.Error() != "subscribe: the broker refused b" {
 		t.Fatalf("err = %v, want the broker refused b", err)
 	}
+	var refused refusedError
+	if !errors.As(err, &refused) {
+		t.Errorf("err = %T, want a refusedError", err)
+	}
 	if err := subscribe(fakeSubscriber{fakeToken{result: map[string]byte{"a": 1, "b": 0}}}, topics); err != nil {
 		t.Errorf("granted QoS 0 and 1 refused: %v", err)
 	}
@@ -119,4 +130,10 @@ func TestOnConnectCallsOnConnectingBeforeSubscribing(t *testing.T) {
 	if got := strings.Join(calls, ","); got != "connecting,subscribe,connected" {
 		t.Errorf("order = %s", got)
 	}
+}
+
+func (f fakeToken) Done() <-chan struct{} {
+	ch := make(chan struct{})
+	close(ch)
+	return ch
 }

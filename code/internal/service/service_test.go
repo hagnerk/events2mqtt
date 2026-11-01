@@ -701,3 +701,31 @@ func TestStaleResultAfterStopNeverBlocks(t *testing.T) {
 		t.Fatal("a late result blocked")
 	}
 }
+
+func TestNotConnectedThroughDoneDropsTheCommand(t *testing.T) {
+	h := run(t, options{})
+	h.expect(boilerOff, lightOff)
+	h.nextDone()(nil)
+	h.nextDone()(mqtt.ErrNotConnected)
+	waitFor(t, "the drop warning", func() bool { return strings.Contains(h.logs.String(), "dropped while disconnected") })
+	if _, ok := h.clock.NextDeadline(); ok {
+		t.Error("a retry is armed after a command dropped by the adapter")
+	}
+	h.clock.Advance(time.Hour)
+	if len(h.client.published) != 0 {
+		t.Error("the dropped command was sent again")
+	}
+}
+
+func TestQueueFullSchedulesARetry(t *testing.T) {
+	h := run(t, options{})
+	h.expect(boilerOff, lightOff)
+	h.nextDone()(nil)
+	h.nextDone()(nil)
+	h.client.setPublishErr(errors.New("publish to t/boiler/set: send queue full"))
+	h.client.deliver("t/valve", `{"state":"heat"}`, false)
+	h.waitDeadline(2 * time.Second)
+	h.client.setPublishErr(nil)
+	h.clock.Advance(2 * time.Second)
+	h.expect(boilerOn)
+}

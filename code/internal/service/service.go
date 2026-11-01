@@ -25,9 +25,13 @@ type Client interface {
 	// subscribes to topics and calls h.OnConnected.
 	Connect(topics []string, h mqtt.Handler) error
 	// Publish sends a command without blocking. It returns
-	// mqtt.ErrNotConnected at once when the connection is down; otherwise it
+	// mqtt.ErrNotConnected at once when the connection is down, and an error
+	// naming the topic at once when the adapter queue is full (a failed
+	// attempt, retried); otherwise it
 	// returns nil and calls done once, from another goroutine, with the
-	// outcome. In dry-run it returns nil and never calls done.
+	// outcome, which is mqtt.ErrNotConnected when the connection was lost
+	// before the command was sent. In dry-run it returns nil and never calls
+	// done.
 	Publish(topic string, payload []byte, done func(error)) error
 	// Disconnect closes the connection cleanly.
 	Disconnect()
@@ -325,6 +329,12 @@ func (s *Service) onResult(r result) {
 	d, ok := s.deliveries[r.output]
 	if !ok || d.seq != r.seq {
 		return // a result for a command that was replaced or is settled
+	}
+	if errors.Is(r.err, mqtt.ErrNotConnected) {
+		// Lost between the queue and the wire: dropped, as in transmit.
+		s.log.Warn("command dropped while disconnected", "output", d.output, "topic", d.topic)
+		delete(s.deliveries, d.output)
+		return
 	}
 	if r.err != nil {
 		s.failed(d, r.err)
