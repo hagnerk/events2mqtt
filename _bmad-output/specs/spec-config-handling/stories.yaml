@@ -233,9 +233,13 @@
     - >-
       ClientOptions.WriteTimeout is publishTimeout. A command the sender
       could not hand to paho within it reaches done as an error, and the
-      service retries it. The story records every other use of WriteTimeout
-      in paho v1.5.1 and confirms that none of them changes the connection
-      behavior.
+      service retries it. paho v1.5.1 also uses WriteTimeout as the socket
+      write deadline of every PUBLISH packet (net.go:286): a write blocked
+      longer than publishTimeout drops the connection, and AutoReconnect,
+      the Reconnect Step and the republication of every output follow
+      (Kevin's decision, 2026-11-01). The story records every use of
+      WriteTimeout in paho v1.5.1 and its effect. A test shows that a broker
+      that stops reading leads to a lost connection, not to a stall.
     - >-
       When the connection is down at send time, the sender calls done with
       ErrNotConnected, and the service drops the command with the existing
