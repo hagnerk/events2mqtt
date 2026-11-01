@@ -785,6 +785,8 @@ func TestRetryNeverCrossesAReconnection(t *testing.T) {
 	h.nextDone()(errors.New("timeout")) // light waits for a retry at +2 s
 	h.waitDeadline(2 * time.Second)
 	hd := h.client.h()
+	h.client.setPublishErr(mqtt.ErrNotConnected) // the loss
+	h.client.setPublishErr(nil)
 	hd.OnConnecting(2)
 	h.clock.Advance(2 * time.Second)
 	waitFor(t, "the drop warning", func() bool { return strings.Contains(h.logs.String(), "dropped while disconnected") })
@@ -799,4 +801,42 @@ func TestRetryNeverCrossesAReconnection(t *testing.T) {
 	}
 	hd.OnConnected(2)
 	h.expect(boilerOff, lightOff)
+}
+
+// A generation-1 timeout reported only after OnConnecting(2) arms a retry
+// that belongs to generation 1: it is dropped, not resent.
+func TestLateTimeoutOfASupersededConnectionIsNotRetried(t *testing.T) {
+	h := run(t, options{})
+	h.expect(boilerOff, lightOff)
+	h.nextDone()(nil)
+	light := h.nextDone()
+	hd := h.client.h()
+	hd.OnConnecting(2)
+	light(errors.New("timeout")) // arms a retry with generation 1, due at +2 s
+	h.waitDeadline(2 * time.Second)
+	h.clock.Advance(2 * time.Second)
+	waitFor(t, "the drop warning", func() bool { return strings.Contains(h.logs.String(), "dropped while disconnected") })
+	if n := h.attempts(); n != 2 {
+		t.Errorf("sends = %d, want 2: the retry crossed the reconnection", n)
+	}
+	if len(h.client.published) != 0 {
+		t.Error("the retry was sent on the next connection")
+	}
+	hd.OnConnected(2)
+	h.expect(boilerOff, lightOff)
+}
+
+// An OnConnecting of a superseded generation, arriving late, changes nothing:
+// it neither holds messages nor discards the held ones of generation 2.
+func TestStaleOnConnectingIsIgnored(t *testing.T) {
+	h := run(t, options{manual: true})
+	waitFor(t, "Connect", func() bool { return h.client.h().OnMessage != nil })
+	hd := h.client.h()
+	hd.OnConnecting(1)
+	hd.OnConnecting(2)
+	h.client.deliverGen(2, "t/valve", `{"state":"heat"}`, true) // held for generation 2
+	hd.OnConnecting(1)                                          // stale
+	hd.OnConnected(2)
+	h.client.deliverGen(2, "t/switch", `{"action":"single"}`, false)
+	h.expect(boilerOff, lightOff, boilerOn, lightOn)
 }

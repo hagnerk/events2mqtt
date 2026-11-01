@@ -21,6 +21,9 @@ func TestOptionsFollowTheAdapterContract(t *testing.T) {
 	if len(o.Servers) != 1 || o.Servers[0].Host != "broker.local:1884" {
 		t.Errorf("servers = %v", o.Servers)
 	}
+	if d := New(Config{}); d.minUptime != 3*time.Second || d.lostGrace != 250*time.Millisecond {
+		t.Errorf("defaults minUptime=%s lostGrace=%s", d.minUptime, d.lostGrace)
+	}
 	if o.ClientID != "e2m" || o.Username != "u" || o.Password != "secret" {
 		t.Errorf("identity = %q %q", o.ClientID, o.Username)
 	}

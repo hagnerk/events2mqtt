@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
@@ -261,6 +262,8 @@ func TestWriteStallLosesTheConnection(t *testing.T) {
 	var logs lockedBuffer
 	c := New(Config{Host: "127.0.0.1", Port: port, ClientID: "ws", ConnectTimeout: 5 * time.Second,
 		Log: slog.New(slog.NewTextHandler(&logs, nil))})
+	// paho may report the loss later than the default lostGrace under load.
+	c.lostGrace = 2 * time.Second
 	connectAndWait(t, c)
 	t.Cleanup(c.Disconnect)
 	payload := make([]byte, 1<<20)
@@ -929,7 +932,9 @@ func TestBackoffGrowsWhileConnectionsNeverReachOnConnected(t *testing.T) {
 			conn.Close()
 		}
 	}()
-	c := New(Config{Host: "127.0.0.1", Port: l.Addr().(*net.TCPAddr).Port, ClientID: "backoff", ConnectTimeout: 5 * time.Second})
+	var logs lockedBuffer
+	c := New(Config{Host: "127.0.0.1", Port: l.Addr().(*net.TCPAddr).Port, ClientID: "backoff", ConnectTimeout: 5 * time.Second,
+		Log: slog.New(slog.NewTextHandler(&logs, nil))})
 	c.retryInterval = 100 * time.Millisecond
 	if err := c.Connect([]string{"a"}, Handler{}); err != nil {
 		t.Fatal(err)
@@ -942,10 +947,7 @@ func TestBackoffGrowsWhileConnectionsNeverReachOnConnected(t *testing.T) {
 	})
 	mu.Lock()
 	defer mu.Unlock()
-	g1, g2, g3 := times[1].Sub(times[0]), times[2].Sub(times[1]), times[3].Sub(times[2])
-	if !(g2 > g1*14/10 && g3 > g2*14/10) {
-		t.Errorf("gaps %s, %s, %s: not growing", g1, g2, g3)
-	}
+	checkBackoff(t, logs.String(), times, 100*time.Millisecond)
 }
 
 func TestFirstReconnectionAfterAHealthyConnectionIsImmediate(t *testing.T) {
@@ -1215,17 +1217,21 @@ func TestBackoffGrowsWhileConnectionsDropRightAfterSuback(t *testing.T) {
 						conn.Write(connack)
 					case 8:
 						conn.Write([]byte{0x90, 0x03, body[0], body[1], 1})
+						time.Sleep(100 * time.Millisecond) // let OnConnected run before the drop
 						return
 					}
 				}
 			}()
 		}
 	}()
-	var connected atomic.Int32
-	c := New(Config{Host: "127.0.0.1", Port: l.Addr().(*net.TCPAddr).Port, ClientID: "flap", ConnectTimeout: 5 * time.Second})
+	var gmu sync.Mutex
+	var gens []uint64
+	var logs lockedBuffer
+	c := New(Config{Host: "127.0.0.1", Port: l.Addr().(*net.TCPAddr).Port, ClientID: "flap", ConnectTimeout: 5 * time.Second,
+		Log: slog.New(slog.NewTextHandler(&logs, nil))})
 	c.retryInterval = 300 * time.Millisecond
 	c.minUptime = time.Minute
-	if err := c.Connect([]string{"a"}, Handler{OnConnected: func(uint64) { connected.Add(1) }}); err != nil {
+	if err := c.Connect([]string{"a"}, Handler{OnConnected: func(g uint64) { gmu.Lock(); gens = append(gens, g); gmu.Unlock() }}); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(c.Disconnect)
@@ -1234,15 +1240,42 @@ func TestBackoffGrowsWhileConnectionsDropRightAfterSuback(t *testing.T) {
 		defer mu.Unlock()
 		return len(times) >= 4
 	})
-	if connected.Load() == 0 {
-		t.Error("the connections never reached OnConnected: the test proves nothing")
-	}
+	eventually(t, "generations 1 to 3 to reach OnConnected", func() bool {
+		gmu.Lock()
+		defer gmu.Unlock()
+		return slices.Contains(gens, 1) && slices.Contains(gens, 2) && slices.Contains(gens, 3)
+	})
 	mu.Lock()
 	defer mu.Unlock()
-	g1, g2, g3 := times[1].Sub(times[0]), times[2].Sub(times[1]), times[3].Sub(times[2])
-	// Nominal gaps 300, 600 and 1200 ms; the margin absorbs scheduling jitter.
-	if !(g2 > g1 && g3 > g2 && g3 > g1*2) {
-		t.Errorf("gaps %s, %s, %s: not growing", g1, g2, g3)
+	checkBackoff(t, logs.String(), times, 300*time.Millisecond)
+}
+
+// reconnectWait matches the delay that preceded a reconnection attempt.
+var reconnectWait = regexp.MustCompile(`msg="reconnecting to the broker" after=(\S+)`)
+
+// checkBackoff checks that the first three reconnection attempts waited base,
+// then twice and four times as long, and that the broker saw no attempt sooner
+// than its delay allows. The delays come from the log, so scheduling jitter
+// cannot make the check flaky; the gaps measured at the broker are only a
+// lower bound.
+func checkBackoff(t *testing.T, logs string, times []time.Time, base time.Duration) {
+	t.Helper()
+	var waits []time.Duration
+	for _, m := range reconnectWait.FindAllStringSubmatch(logs, -1) {
+		d, err := time.ParseDuration(m[1])
+		if err != nil {
+			t.Fatalf("logged delay %q: %v", m[1], err)
+		}
+		waits = append(waits, d)
+	}
+	want := []time.Duration{base, 2 * base, 4 * base}
+	if len(waits) < len(want) || !slices.Equal(waits[:len(want)], want) {
+		t.Fatalf("reconnection delays %v, want %v first", waits, want)
+	}
+	for i, w := range want {
+		if g := times[i+1].Sub(times[i]); g < w {
+			t.Errorf("attempt %d came %s after the previous one, before its %s delay", i+2, g, w)
+		}
 	}
 }
 

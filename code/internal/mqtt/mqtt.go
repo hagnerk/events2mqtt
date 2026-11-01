@@ -372,17 +372,16 @@ func (c *Client) Connect(topics []string, h Handler) error {
 // While the connection is down, or not yet subscribed (paho reports it open
 // from CONNACK, but the current connection has not reached OnConnected), or
 // after Disconnect, it returns ErrNotConnected, synchronously, and sends
-// nothing. When the queue is full it
-// returns an error naming the topic. Otherwise it returns nil and calls done
-// once, from another goroutine: with nil when the broker acknowledged the
-// command, with the error when the send failed or no PUBACK came within
-// publishTimeout, or with ErrNotConnected. ErrNotConnected is the outcome of a
-// command still queued, or handed to paho and not yet acknowledged, when the
-// connection is lost or Disconnect runs (it may then have reached the broker);
-// a command whose PUBACK simply never comes gets the timeout error instead.
-// Nothing queued or in flight at a loss is sent on the next connection, which
-// uses a fresh paho client. In dry run it does nothing, returns nil and never
-// calls done.
+// nothing. When the queue is full it returns an error naming the topic.
+// Otherwise it returns nil and calls done once, from another goroutine: with
+// nil when the broker acknowledged the command, with the error when the send
+// failed or no PUBACK came within publishTimeout, or with ErrNotConnected.
+// ErrNotConnected is the outcome of a command still queued, or handed to paho
+// and not yet acknowledged, when the connection is lost or Disconnect runs (it
+// may then have reached the broker); a command whose PUBACK simply never comes
+// gets the timeout error instead. Nothing queued or in flight at a loss is sent
+// on the next connection, which uses a fresh paho client. In dry run it does
+// nothing, returns nil and never calls done.
 func (c *Client) Publish(topic string, payload []byte, done func(error)) error {
 	if c.cfg.DryRun {
 		c.log.Debug("dry run, publication dropped", "topic", topic, "payload", string(payload))
@@ -646,7 +645,7 @@ func (c *Client) reconnect(topics []string, h Handler, wait time.Duration) (*con
 			case <-timer.C:
 			}
 		}
-		c.log.Info("reconnecting to the broker")
+		c.log.Info("reconnecting to the broker", "after", wait)
 		// Install the client before connecting, as Connect does: paho calls
 		// OnConnect, and so the Reconnect publications, before the connect
 		// token completes. Publish queues them once the connection has reached
