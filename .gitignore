@@ -1,3 +1,5 @@
+/.idea
+
 # Claude state: credentials, history, sessions and caches.
 /infra/dev/data/claude
 
