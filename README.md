@@ -16,7 +16,7 @@ Each release publishes statically linked binaries for `linux_amd64`, `linux_arm6
 Download the archive for your platform and its checksums, verify and install it. For example on an Alpine LXC container on an x86-64 Proxmox host (use `linux_arm64` or `linux_armv7` for ARM boards):
 
 ```sh
-version=v0.9.0   # the release you want
+version=v1.0.0   # the release you want
 platform=linux_amd64
 base=https://github.com/hagnerk/events2mqtt/releases/download/$version
 wget "$base/events2mqtt_${version}_${platform}.tar.gz" "$base/checksums.txt"
