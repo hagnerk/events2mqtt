@@ -282,7 +282,7 @@ flowchart TD
 - **Binds:** all user-visible behavior, `docs/`, `README.md`
 - **Prevents:** documentation that describes another version of the program.
 - **Rule:**
-  - **Where:** user documentation lives in `docs/` and `README.md`, in English. The README covers installation of the binary, the list of commands and the license. `docs/functional/` covers the details of each command (running a dry-run instance next to production included), the settings, the rule model and expression functions, the known behaviors, and `docs/functional/example.yml`. `docs/dev/` covers the development setup, the Git workflow, the tests, the releases and the design study.
+  - **Where:** user documentation lives in `docs/` and `README.md`, in English. The README covers installation of the binary, the list of commands and the license, and links to `SECURITY.md`, the only source of the support policy and of the way to report a vulnerability. `docs/functional/` covers the details of each command (running a dry-run instance next to production included), the settings, the rule model and expression functions, the known behaviors, and `docs/functional/example.yml`. `docs/dev/` covers the development setup, the Git workflow, the tests, the releases and the design study.
   - **When:** a change to user-visible behavior updates that documentation in the same change.
 
 ### AD-17 — MQTT adapter contract

@@ -31,12 +31,14 @@ Version 2.0.0 changes the syntax of the state outputs: a v1 configuration is ref
 
 Each release publishes statically linked binaries for `linux_amd64`, `linux_arm64`, `linux_armv7` and `darwin_arm64`, as `events2mqtt_<version>_<platform>.tar.gz` archives with a `checksums.txt` file, on the [releases page](https://github.com/hagnerk/events2mqtt/releases). There is no Docker image, and `go install` is not supported.
 
+Only the latest minor version receives fixes: see the [security policy](SECURITY.md) for the supported versions and for how to report a vulnerability.
+
 Each archive holds the `events2mqtt` binary, `README.md`, `LICENSE` and `THIRD_PARTY_LICENSES`, the licenses of the code linked into the binary.
 
 Download the archive for your platform and its checksums, verify and install it. For example on an Alpine LXC container on an x86-64 Proxmox host (use `linux_arm64` or `linux_armv7` for ARM boards):
 
 ```sh
-version=v1.0.0   # the release you want
+version=v2.0.0   # the release you want
 platform=linux_amd64
 base=https://github.com/hagnerk/events2mqtt/releases/download/$version
 wget "$base/events2mqtt_${version}_${platform}.tar.gz" "$base/checksums.txt"
