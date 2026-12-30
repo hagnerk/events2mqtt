@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       ref:
-        description: Branch, tag or full commit hash to scan without opening any issue; it must contain .github/workflows/gates.yml. Empty to scan the latest release.
+        description: Branch, tag or full commit hash to scan without opening any issue; its code/go.mod must have a toolchain line. Empty to scan the latest release.
         required: false
         type: string
 

@@ -6,9 +6,13 @@ Each archive holds the binary, `README.md`, `LICENSE` and `THIRD_PARTY_LICENSES`
 
 Every full release, patches included, sets `version` in the [installation example of the README](../../README.md#installation) to its own tag, in the commits that the tag will contain. When the release is merged into `master` before being tagged, push the tag right after the merge: until then, the README and the support policy name a version that cannot be downloaded.
 
+## The version of Go
+
+The `toolchain` line of `code/go.mod` is the only place where the version of Go is set. The gates, the release, the scan of a branch and the `go` development container (see [setup.md](setup.md#the-version-of-go)) follow it, so raising this line is enough. The gates and the scan fail without it. The `go` line of the same file is something else: the minimum version that the code requires.
+
 ## Known vulnerabilities
 
-`code/build/scan-vulnerabilities.sh` runs `govulncheck`, the scanner of the Go team, on the source of the program for the four released platforms, with the Go version set by `GO_VERSION` in `gates.yml`. It only reports the vulnerabilities that the code can reach. The source is scanned rather than the binaries: these are stripped, so `govulncheck` cannot tell which of their functions are vulnerable and reports far more. It needs the network. It exits with 0 when nothing is found, 3 when something is, and 1 when the scan itself fails, which says nothing about the code.
+`code/build/scan-vulnerabilities.sh` runs `govulncheck`, the scanner of the Go team, on the source of the program for the four released platforms, with the Go version of the build (see [The version of Go](#the-version-of-go)). It only reports the vulnerabilities that the code can reach. The source is scanned rather than the binaries: these are stripped, so `govulncheck` cannot tell which of their functions are vulnerable and reports far more. It needs the network. It exits with 0 when nothing is found, 3 when something is, and 1 when the scan itself fails, which says nothing about the code.
 
 It runs:
 
@@ -38,7 +42,7 @@ When a tag is refused, update what the log names on the branch of the release, w
 The daily scan reports in one issue per minor version, "Update X.Y.x to fix known vulnerabilities", labelled `01-to_plan`. It lists the release and, for each vulnerability, the module or standard library package and the version that fixes it. A change of the findings updates the list and adds a comment. The scan rewrites only its section of the description, so write the plan outside of it. Do not change the title of the issue: the scan recognises it by its title.
 
 1. Plan the issue as any ticket (see [ticket-workflow.md](ticket-workflow.md)).
-2. Ship the fix as a patch release, following [A fix for a supported version](git-workflow.md#a-fix-for-a-supported-version). A vulnerability of the standard library is fixed by raising `GO_VERSION` in `gates.yml`, one of a module by updating it in `code/go.mod`.
+2. Ship the fix as a patch release, following [A fix for a supported version](git-workflow.md#a-fix-for-a-supported-version). A vulnerability of the standard library is fixed by raising [the version of Go](#the-version-of-go), one of a module by updating it in `code/go.mod`.
 3. Close the issue once the release is published.
 
 Closing the issue tells the scan that its vulnerabilities are dealt with: they are not reported again for the release that the issue names. They are for a later release that is still affected, and any other vulnerability opens a new issue. Only the issues opened by the workflow are taken into account.
