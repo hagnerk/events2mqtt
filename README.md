@@ -31,7 +31,7 @@ Version 2.0.0 changes the syntax of the state outputs: a v1 configuration is ref
 
 Each release publishes statically linked binaries for `linux_amd64`, `linux_arm64`, `linux_armv7` and `darwin_arm64`, as `events2mqtt_<version>_<platform>.tar.gz` archives with a `checksums.txt` file, on the [releases page](https://github.com/hagnerk/events2mqtt/releases). There is no Docker image, and `go install` is not supported.
 
-Only the latest minor version receives fixes: see the [security policy](SECURITY.md) for the supported versions and for how to report a vulnerability.
+Only the latest minor version receives fixes: see the [security policy](https://github.com/hagnerk/events2mqtt/blob/master/SECURITY.md) for the supported versions and for how to report a vulnerability.
 
 Each archive holds the `events2mqtt` binary, `README.md`, `LICENSE` and `THIRD_PARTY_LICENSES`, the licenses of the code linked into the binary.
 

@@ -66,35 +66,35 @@ git push origin origin/master:refs/heads/release/v1.1.0
 2. When the milestone is complete, a last pull request merges `release/v1.1.0` into `master`. GitHub only closes an issue from a `Closes #<number>` mention when the pull request targets the default branch, so these mentions go in this one, one for each ticket of the milestone.
 3. The tag `v1.1.0` is pushed on `master`, which publishes the release (see [releases.md](releases.md)), and the release branch is deleted.
 
-## A fix for a published version
+## A fix for a supported version
 
 Only the supported versions, listed in [SECURITY.md](../../SECURITY.md#supported-versions), receive fixes: no older minor version is maintained in parallel, even for a security fix.
 
-A bug or security fix must not ship the unfinished work of `master`, so it starts from the version it fixes. For example, for a bug found in `v1.0.8`:
+A bug or security fix must not ship the unfinished work of `master`, so it starts from the version it fixes. For example, for a bug found in `v2.0.0`:
 
 1. Create the release branch of the next patch version from the tag:
 
    ```sh
    git fetch origin --tags
-   git push origin 'v1.0.8^{commit}:refs/heads/release/v1.0.9'
+   git push origin 'v2.0.0^{commit}:refs/heads/release/v2.0.1'
    ```
 
-2. Create the branch of the fix from the same tag, and open its pull request against `release/v1.0.9`:
+2. Create the branch of the fix from the same tag, and open its pull request against `release/v2.0.1`:
 
    ```sh
-   git switch -c '#<ticket number>-<description>' v1.0.8
+   git switch -c '#<ticket number>-<description>' v2.0.0
    ```
 
-3. Once everything is merged and checked, push the tag `v1.0.9` on the last commit of the release branch, which publishes the release:
+3. In the release branch, set `version` in the installation example of the README to `v2.0.1` (see [releases.md](releases.md)), for example in the pull request of the fix.
+
+4. Once everything is merged and checked, push the tag `v2.0.1` on the last commit of the release branch, which publishes the release:
 
    ```sh
    git fetch origin
-   git tag v1.0.9 origin/release/v1.0.9
-   git push origin v1.0.9
+   git tag v2.0.1 origin/release/v2.0.1
+   git push origin v2.0.1
    ```
 
-4. Bring the fix to `master` with its own pull request, for example with `git cherry-pick -x`, unless `master` is not affected. Otherwise the bug comes back in the next version.
-5. Close the tickets by hand, since the release branch is not merged into the default branch.
-6. Delete the release branch, after the tag is pushed: the tag is what keeps its commits.
-
-The gates of a pull request are read from its own branches. `v1.0.0` was published before `gates.yml` existed, so a fix that starts from it has to bring this file along to be checked before the tag is pushed.
+5. Bring the fix and the new `version` of the README to `master` with their own pull request, for example with `git cherry-pick -x`. Otherwise the bug comes back in the next version, and the README keeps installing the version without the fix. If `master` is not affected by the bug, only the README changes there.
+6. Close the tickets by hand, since the release branch is not merged into the default branch.
+7. Delete the release branch, after the tag is pushed: the tag is what keeps its commits.
