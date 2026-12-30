@@ -31,7 +31,7 @@ Neither is in v1. This is an accepted known risk.
 
 ## Daylight saving time
 
-Durations (`since`, `reset_after`, `min_on`, `min_off`) are counted on absolute instants, so DST does not affect them.
+Durations (`since`, `reset_after`, `min_duration`) are counted on absolute instants, so DST does not affect them.
 
 Only the wall-clock bounds of `time_between` are affected. In Europe/Paris, 02:00–03:00 does not exist in spring and occurs twice in autumn. A bound in that hour would start at an undefined time, or make the range true twice. Validation therefore refuses such a bound.
 

@@ -105,7 +105,7 @@ flowchart TD
      
      A latch `when` may read `state_age`, inputs (after this message is applied) and latch values (before it). Reading a derived state in `when` is refused at load. A transition to the same value still counts: it resets `state_age` and `reset_after`.
   3. **Derived states**, in topological order. The `since()` tracking of each is updated right after it is evaluated, at `now`.
-  4. **Outputs:** policies (first match wins, else `default`), then `min_on`/`min_off` (AD-8).
+  4. **Outputs:** policies (first match wins, else `default`), then `min_duration` (AD-8).
   5. **Publications** (AD-8).
   6. **Earliest deadline** (AD-4).
   
@@ -117,9 +117,9 @@ flowchart TD
 - **Prevents:** functions returning (value, deadline) pairs that break `&&`, `not` and `any()`, a missed wake-up with no safety tick to catch it, and a busy loop.
 - **Rule:**
   - **Collection:** `Step` creates a fresh evaluation context per call. The expr env is a map of the readable names plus a reserved `$ctx` entry that holds the context; no expression can write that name. Variable names are dynamic, so the env cannot be a struct, and expr does not resolve methods on a map: the time functions and the `Elapsed` comparison overloads are registered as a function table and receive the context as their first argument. They return plain values and call `report(t)`.
-  - **Sources:** the comparison overloads report, and so do `min_on`/`min_off` hold expiry, latch `reset_after` expiry and the `refresh` of a value output (its last publication + `refresh`, only while the output has a value to send).
+  - **Sources:** the comparison overloads report, and so do `min_duration` hold expiry, latch `reset_after` expiry and the `refresh` of a value output (its last publication + `refresh`, only while the output has a value to send).
   - **Minimum:** the context keeps only the minimum, and `Step` returns it; the loop never sees the context.
-  - **Timing:** a reported deadline is strictly after `now`. It may be early, never late. `<=` reports the crossing instant + 1 ns, `time_between` is the range [start, end), and a hold lasts while `now < changed_at + min`.
+  - **Timing:** a reported deadline is strictly after `now`. It may be early, never late. `<=` reports the crossing instant + 1 ns, `time_between` is the range [start, end), and a hold lasts while `now < changed_at + d`, where `d` is the minimum duration of the commanded state.
   - **Skipped operands:** an operand skipped by short-circuit does not need to report.
 
 ### AD-5 — `since(name, value)` and the `Elapsed` type
@@ -162,11 +162,11 @@ flowchart TD
 - **Rule:**
   - **Kinds:** a state output commands one of its declared states, by name; a value output (`OutputDef.Value` not empty) commands the number held by its input or derived state.
   - **States:** each output has a *commanded* state or number (the last one published, with `changed_at` and the instant of its last publication). A state output may also have an *observed* state through `observed`, which names a string or bool input. `rules` refuses a number: a device that rounds it would never match, and every report would send the command again. The report is compared with the value of the key of the commanded state named like the input's `field`. `rules` requires this key in every state, with the input's type, with values that are not all equal and, when the input declares `values`, that are all among them.
-  - **Declared states:** `OutputDef.States` holds at least two names, each with its payload values and its encoded payload. `default` and the policies name one of them.
-  - **Holds:** `min_on`/`min_off` hold only a change of the commanded state, measured from `changed_at`. An output with no commanded state is never held. `Result.Desired` is always the post-hold state. A value output has no hold. `rules` accepts `min_on`/`min_off` only when the states are exactly `ON` and `OFF`.
+  - **Declared states:** `OutputDef.States` holds at least two names, each with its payload values, its encoded payload and its minimum duration (0 when it has none). `default` and the policies name one of them.
+  - **Holds:** `min_duration` gives a minimum duration to states by name. A change of the commanded state is held while the commanded state has lasted less than its own minimum duration, measured from `changed_at`, whatever the requested state; at the end of the hold, the state requested at that instant applies. An output with no commanded state is never held. `Result.Desired` is always the post-hold state. A value output has no hold. `rules` accepts in `min_duration` only declared states with a duration greater than 0, and refuses it on a value output.
   - **When a state output publishes:**
     - the post-hold desired state differs from the commanded state;
-    - or the observed input reported, in this `Step`, a value different from the one of the commanded state: the whole payload of the commanded state is published again, once per report. This re-assertion is not a change, so `min_on`/`min_off` do not apply. A lost command and a manual press on the device are not told apart;
+    - or the observed input reported, in this `Step`, a value different from the one of the commanded state: the whole payload of the commanded state is published again, once per report. This re-assertion is not a change, so `min_duration` does not apply. A lost command and a manual press on the device are not told apart;
     - or on `Reconnect`, where every output publishes its post-hold desired state.
   - **When a value output publishes:**
     - the number differs from the commanded one (reason `changed`);
@@ -222,7 +222,7 @@ flowchart TD
 - **Binds:** CAP-8, CAP-10, `internal/engine`, `cmd/events2mqtt`
 - **Prevents:** `explain`, the change log and `status` computing or formatting decisions differently.
 - **Rule:**
-  - **Trace:** `engine.Trace` is the only trace type. `Step` evaluates every policy for the trace, marking the one that decides and any hold (`held until T`). A state output is shown by the name of its state, in the trace, the change log and `status` alike. For a value output it carries the number, or `nil` when there is none, and the name of its source. `engine.FormatTrace` is the only formatter, matching the format in `configuration-model.md`, where "current" is the commanded state.
+  - **Trace:** `engine.Trace` is the only trace type. `Step` evaluates every policy for the trace, marking the one that decides and any hold. A held decision shows the requested state (`held until T`), whether a policy or `default` decides. A state output is shown by the name of its state, in the trace, the change log and `status` alike. For a value output it carries the number, or `nil` when there is none, and the name of its source. `engine.FormatTrace` is the only formatter, matching the format in `configuration-model.md`, where "current" is the commanded state.
   - **Commands:** `status` and `explain <output>` are library functions taking a `Clock`. They restore the state file through `engine.Restore`, then run an `Inspect` Step.
   - **Log:** `run` logs the formatted trace of every output whose commanded state changed in a `Step`.
   - **`status` content:** every input, latch and output with its value and `changed_at`, plus the value of every derived state.
@@ -383,7 +383,7 @@ sequenceDiagram
 | CAP-2 typed inputs | `rules`, `engine`, `mqtt` | AD-3, AD-6, AD-7, AD-17 |
 | CAP-3 derived states | `engine` | AD-3, AD-6, AD-7 |
 | CAP-4 latches | `engine` | AD-3, AD-4, AD-17 |
-| CAP-5 outputs, policies, `min_on`/`min_off` | `engine` | AD-3, AD-8 |
+| CAP-5 outputs, policies, `min_duration` | `engine` | AD-3, AD-8 |
 | CAP-6 continuous reconciliation, `observed` | `engine`, `service` | AD-1, AD-2, AD-8, AD-17 |
 | CAP-7 time functions and deadlines | `engine`, `clock` | AD-4, AD-5, AD-11 |
 | CAP-8 `explain` and the change trace | `engine`, `cmd` | AD-12 |

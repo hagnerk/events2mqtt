@@ -51,11 +51,11 @@ The owner of a Zigbee home wants a different engine. The home has radiator valve
 - **CAP-5**
   - **intent:** An output is of one of two kinds, and declares a command topic in both.
     - A *state output* declares its `states` (at least two, each a free name and the JSON object to send for it), a `default` state, an ordered list of named policies (`when` → `state`) and an optional `observed` input. `default` and the policies name declared states. A state name follows the rule of the item names and is not `none`. A payload has at least one key; its values are strings, booleans or finite numbers, never `null`, a list or an object.
-    - `min_on`/`min_off` protection against short cycling is only accepted on a state output whose states are exactly `ON` and `OFF`.
-    - A *value output* declares a `value` (the bare name of a number input or of a numeric derived state), a `field` (the JSON key of the payload) and an optional `refresh` (a duration of at least 1 minute). It takes none of `states`, `default`, `policies`, `min_on`, `min_off` and `observed`.
+    - An optional `min_duration` on a state output protects it against short cycling: it maps names of declared states to Go durations greater than 0. A state that is not listed has no minimum duration.
+    - A *value output* declares a `value` (the bare name of a number input or of a numeric derived state), a `field` (the JSON key of the payload) and an optional `refresh` (a duration of at least 1 minute). It takes none of `states`, `default`, `policies`, `min_duration` and `observed`.
   - **success:**
     - The first policy whose condition is true decides the state, and the default applies when none is true.
-    - A state change requested before `min_on` or `min_off` has elapsed is held back until that time.
+    - A state change requested before the current state has lasted its minimum duration is held back until that time, whatever the requested state. The state requested at that instant then applies.
     - The engine publishes the JSON object of the decided state, with its keys in alphabetical order, to the command topic of a state output. `ON: {state: ON}` gives exactly `{"state":"ON"}`.
     - A state output without `states` stops the service at startup. The v1 syntax, without this key, is not read.
     - For a value output it publishes a JSON object with the single key `field`, holding the number unrounded. Nothing is published while the value is `nil` or not finite.
@@ -92,7 +92,7 @@ The owner of a Zigbee home wants a different engine. The home has radiator valve
     - After a restart:
       - a switch latch keeps its value;
       - `since` keeps counting from the instant before the restart;
-      - `min_on`/`min_off` count from the last command before the restart;
+      - `min_duration` counts from the last command before the restart;
       - every output gets the same desired state it had before the restart.
     - A latch whose `reset_after` elapsed during the downtime comes back reset.
     - A saved entry that no longer matches the configuration is dropped with a warning, and the service still starts.
@@ -160,4 +160,4 @@ The owner of a Zigbee home wants a different engine. The home has radiator valve
 ## Assumptions
 
 - The spec covers the whole engine described in the study, not only file loading. The configuration model is the engine's behavioral contract and cannot be specified apart from reconciliation, time handling and tooling.
-- Frost protection has no hysteresis. `min_on` and `min_off` are the only guard against cycling around the threshold.
+- Frost protection has no hysteresis. `min_duration` is the only guard against cycling around the threshold.
