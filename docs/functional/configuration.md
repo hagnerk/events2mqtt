@@ -91,8 +91,9 @@ outputs:
       ON: {state: ON}
       OFF: {state: OFF}
     default: OFF               # a state name
-    min_on: 5m                 # optional, greater than 0, only with states ON and OFF
-    min_off: 5m
+    min_duration:              # optional, a minimum duration for each state
+      ON: 5m
+      OFF: 5m
     observed: boiler_relay_state   # optional, the input that reports the device
     policies:                  # evaluated in order, the first true one decides
       - name: night-cutoff     # unique within the output
@@ -130,11 +131,40 @@ The input is a `string` or a `bool`. A `number` is refused: a device that rounds
 
 A report of a value that the input does not list in `values` is ignored with a warning, like any undeclared value, and sends nothing.
 
-### `min_on` and `min_off`
+### `min_duration`
 
-`min_on` and `min_off` hold a change of the commanded state. While the output is commanded `ON`, a decision to turn it `OFF` is held until `min_on` has elapsed since the output last changed (`changed_at`); `min_off` does the same for a change to `ON`. An output that was never commanded is not held, and a hold ends exactly at `changed_at + min`. `explain` marks a held decision with `held until <instant>` (RFC 3339, in the effective time zone), and the engine wakes up at that instant to release it. A re-send triggered by `observed` and the publication on reconnection are not changes, so a hold never delays them.
+`min_duration` protects a device against short cycling: it gives the minimum duration of each state, by name.
 
-They are only accepted on an output whose states are named exactly `ON` and `OFF`.
+```yaml
+    states:
+      heating: {state: ON}
+      idle: {state: OFF}
+    default: idle
+    min_duration:
+      heating: 10m
+      idle: 15m
+```
+
+It is optional, and only accepted on a state output. Each key names a declared state and each value is a Go duration greater than 0. A state that is not listed has no minimum duration.
+
+A change of state is held until the *current* state has lasted its minimum duration, counted from the instant the output last changed (`changed_at`), whatever the requested state. With the values above, a request for `heating` made 5 minutes after the output turned `idle` is applied 10 minutes later. The state requested at the end of the hold is the one that applies: if the request has ended meanwhile, nothing is sent, and if another state is requested by then, that one is sent. The duration keeps counting across a restart. An output that was never commanded is not held, and a hold ends exactly at `changed_at` plus the duration; the engine wakes up at that instant. A re-send triggered by `observed` and the publication on reconnection are not changes, so a hold never delays them.
+
+`explain` shows a held decision with the requested state and the end of the hold (RFC 3339, in the effective time zone). The header shows the state that is kept:
+
+```
+fan = low (current: low)
+  [1] humid     humidity > 70   -> TRUE   <- decides high, held until 2026-12-30T15:06:00+01:00
+  [2] presence  motion          -> TRUE   (ignored)
+```
+
+When `default` is the one that requests the change, a last line says so:
+
+```
+fan = low (current: low)
+  [1] humid     humidity > 70   -> FALSE
+  [2] presence  motion          -> FALSE
+  default -> off  held until 2026-12-30T15:06:00+01:00
+```
 
 A configuration that defines nothing (no item in any file) is refused.
 
@@ -153,7 +183,7 @@ The timeout applies to every battery-powered device: one that stays quiet for lo
 
 ### Converting a v1 configuration
 
-Since version 2.0.0, a state output without `states` is refused. To keep the behavior of v1, add these two states to each state output; `default`, the policies, `min_on`, `min_off` and `observed` stay as they are:
+Since version 2.0.0, a state output without `states` is refused. To keep the behavior of v1, add these two states to each state output; `default`, the policies and `observed` stay as they are:
 
 ```yaml
     states:
@@ -161,9 +191,19 @@ Since version 2.0.0, a state output without `states` is refused. To keep the beh
       OFF: {state: OFF}
 ```
 
+The keys `min_on` and `min_off` no longer exist and are refused as unknown keys. Replace them with [`min_duration`](#min_duration), where `min_on` becomes the duration of `ON` and `min_off` the one of `OFF`. For example, `min_on: 10m` and `min_off: 15m` become:
+
+```yaml
+    min_duration:
+      ON: 10m
+      OFF: 15m
+```
+
+An output that had only one of the two keys lists only that state.
+
 With `observed`, v1 compared the report with `ON` or `OFF` whatever the `field` of the input. Each state now needs a key of that name: when the field is not `state`, add it with the value `ON` or `OFF`, for example `ON: {state: ON, state_l1: ON}` for the field `state_l1`. The key is sent with the rest of the payload; `ON: {state_l1: ON}` is enough for a device that takes it alone.
 
-Value outputs do not change. The state file of v1 is still read: the saved commands, and the `min_on`/`min_off` counters, carry on as long as the states keep the names `ON` and `OFF`.
+Value outputs do not change. The state file of v1 is still read: the saved commands, and the minimum durations counted from them, carry on as long as the states keep the names `ON` and `OFF`.
 
 ### Value outputs
 
@@ -179,7 +219,7 @@ outputs:
 ```
 
 - `value` and `field` are both required. `value` is the bare name of an input of type `number` or of a derived state that returns a number, never an expression: declare a derived state to compute one, for example `(thermo_1 + thermo_2) / 2`.
-- `states`, `default`, `policies`, `min_on`, `min_off` and `observed` are refused on a value output, and `field` and `refresh` are refused without `value`.
+- `states`, `default`, `policies`, `min_duration` and `observed` are refused on a value output, and `field` and `refresh` are refused without `value`.
 - The payload is a JSON object with the single key `field`, for example `{"external_temperature_input":22.4}`. The number is not rounded: a computed value may read `22.400000000000002`.
 - It is published when it differs from the last number published, on reconnection, and, with `refresh`, when that long has passed since the last publication, so that a device which expects a regular reading keeps receiving it. A change restarts the count. The minimum of `refresh` is 1 minute, longer than a full cycle of retries of a command.
 - With no rounding, a tiny difference in a computed value counts as a change and sends a message.
@@ -193,14 +233,14 @@ The engine wakes up on its own at the next instant the result of a rule may chan
 - `time_between`, at the next occurrence of either bound in the time zone;
 - `sun_below_horizon`, at the next sunrise or sunset (shifted by the offset); in a polar day or night with none within a year, it reports nothing;
 - a latch whose `reset_after` is running, at the instant it expires;
-- an output held by `min_on`/`min_off`, at the end of the hold;
+- an output held by its `min_duration`, at the end of the hold;
 - a value output with a `refresh` and a value to send, that long after its last publication.
 
 The engine wakes up at the earliest of them. A deadline may come early, never late. Time functions inside a latch transition `when` report nothing: a latch condition is evaluated only when a message arrives. After a wake-up the rules are evaluated like after a message.
 
 ## Daylight saving time
 
-Durations (`since`, `reset_after`, `min_on`, `min_off`) count on absolute time. The wall-clock bounds of `time_between` do not: a bound whose time of day falls in the hour skipped in spring (02:00 to 03:00 in Europe/Paris) or repeated in autumn is refused at load, as `file:line: item path: message`, naming the bound, the zone and the transition. A bound at the end of that hour (03:00 in Europe/Paris) is accepted. The transitions are looked up for the years 2025 to 2050. With the UTC zone nothing is refused.
+Durations (`since`, `reset_after`, `min_duration`) count on absolute time. The wall-clock bounds of `time_between` do not: a bound whose time of day falls in the hour skipped in spring (02:00 to 03:00 in Europe/Paris) or repeated in autumn is refused at load, as `file:line: item path: message`, naming the bound, the zone and the transition. A bound at the end of that hour (03:00 in Europe/Paris) is accepted. The transitions are looked up for the years 2025 to 2050. With the UTC zone nothing is refused.
 
 ## Coordinates
 
@@ -213,7 +253,7 @@ The engine evaluates the rules on every input message, time deadline and (re)con
 1. Latches whose `reset_after` has elapsed expire (see Latches). The message then updates every input mapped to its topic. The payload must be a JSON object and `field` a top-level key. A payload that is not valid, a missing field, a value of the wrong type or a string that is not in the declared `values` leaves the last value in place and logs a warning naming the input. A message on a topic no input uses is ignored silently. Retained messages update inputs like any other.
 2. Latch events of the message are applied (see Latches). Derived states are computed in dependency order. A derived state that fails at run time (for example arithmetic on a never-seen input) logs a warning and is `nil`, so a condition that reads it does not match.
 3. Each state output evaluates all its policies in order. The first policy whose `when` is true decides; when none is, `default` decides. Later policies are still evaluated for the trace, but are ignored.
-   The `min_on`/`min_off` hold is then applied to the decision (see Outputs): the desired state of an output is the one after the hold.
+   The `min_duration` hold is then applied to the decision (see Outputs): the desired state of an output is the one after the hold.
 4. A state output publishes a command when the desired state differs from the last command (an output with no command yet always differs), when the output's `observed` input receives a valid report that differs from the last command (see [`observed`](#observed)), or on reconnection, which publishes every output (a value output without a value publishes when its value returns). A report that differs re-sends the last command once per report, and does not change the instant of the last command. The payload is the JSON object of the state (see [States](#states)). A value output publishes its number as described in [Value outputs](#value-outputs).
 
 A bad payload gives one warning for each input mapped to the topic. The engine returns warnings and does not log them; the service logs them. An `Inspect` evaluation (used by `status` and `explain`) computes everything but publishes nothing and changes nothing.

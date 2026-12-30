@@ -8,7 +8,7 @@ A switch modelled as a latch holds its value after the button is released. If a 
 
 ## Service restart
 
-The state file (`EVENTS2MQTT_STATE_FILE`) is restored at startup, as if the service had never stopped: latch values, input values, `since` instants, and `min_on`/`min_off` counters all carry on. A latch whose `reset_after` elapsed during the downtime comes back reset.
+The state file (`EVENTS2MQTT_STATE_FILE`) is restored at startup, as if the service had never stopped: latch values, input values, `since` instants, and minimum durations of states (`min_duration`) all carry on. A latch whose `reset_after` elapsed during the downtime comes back reset.
 
 Without a state file, as on a first start or after the file is lost, inputs are `nil` and latches are at their `initial` value, so every switch reads its initial value. `since(x, true)` is infinite until `x` first becomes true.
 
@@ -52,7 +52,7 @@ If the service stops while a relay is `ON`, the relay keeps its state. For a boi
 
 ## Daylight saving time
 
-Durations (`since`, `reset_after`, `min_on`, `min_off`) count on absolute time, so daylight saving time does not affect them. Only the wall-clock bounds of `time_between` are affected. In Europe/Paris, 02:00 to 03:00 does not exist in spring and occurs twice in autumn, so a bound in that hour would start at an undefined time or make the range true twice. The configuration is refused at load instead.
+Durations (`since`, `reset_after`, `min_duration`) count on absolute time, so daylight saving time does not affect them. Only the wall-clock bounds of `time_between` are affected. In Europe/Paris, 02:00 to 03:00 does not exist in spring and occurs twice in autumn, so a bound in that hour would start at an undefined time or make the range true twice. The configuration is refused at load instead.
 
 ## Plaintext connection
 
