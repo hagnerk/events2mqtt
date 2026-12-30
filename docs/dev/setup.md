@@ -31,6 +31,16 @@ Three containers are started on a shared network:
 
 Claude does not have the Go toolchain or the broker in its own container: it reaches the two other containers over SSH as `root`, for example with `ssh root@go 'cd /workspace && go build ./...'`. Note that an SSH session on `go` starts in `/root`, since the `WORKDIR` of the image does not apply to it, hence the `cd`.
 
+## The version of Go
+
+The `go` container runs the version of the `toolchain` line of `code/go.mod`, as the gates and the release do (see [releases.md](releases.md#the-version-of-go)). Its image starts from the first release of the minor version, and `GOTOOLCHAIN=auto` makes `go` download the declared one the first time it runs in `code/`. This needs the network, and the download is kept in the `go-path` volume. Outside of `code/`, `go` is the version of the image. To check the version in use, from the `infra/dev` directory:
+
+```sh
+docker compose exec -w /workspace/code go go version
+```
+
+A raised `toolchain` line needs no change to the image. A container built from a previous version of its Dockerfile has to be rebuilt once, with `docker compose up -d --build go`.
+
 ## The SSH key
 
 The key pair Claude uses to log into the other containers is not versioned: it lives in `infra/dev/data/ssh`, which is excluded by `.gitignore` along with `infra/dev/data/claude` (Claude credentials, history and sessions). On a fresh clone, the `claude` container therefore generates it on first start, in its entrypoint, if `id_rsa` does not exist yet.
