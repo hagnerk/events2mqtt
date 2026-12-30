@@ -8,6 +8,7 @@
 | One of many small tickets of the same milestone | `master` | `release/<milestone>` |
 | A sub-issue | no new branch: the branch of its main ticket | the target of the main ticket |
 | A bug or security fix for a supported version | the tag of that version | `release/<fixed version>` |
+| A fix for a vulnerability that is not public yet | the tag of the supported version, without any push before the fix is ready (see [below](#a-fix-for-a-vulnerability)) | `release/<fixed version>` |
 
 ## Branch names
 
@@ -98,3 +99,12 @@ A bug or security fix must not ship the unfinished work of `master`, so it start
 5. Bring the fix and the new `version` of the README to `master` with their own pull request, for example with `git cherry-pick -x`. Otherwise the bug comes back in the next version, and the README keeps installing the version without the fix. If `master` is not affected by the bug, only the README changes there.
 6. Close the tickets by hand, since the release branch is not merged into the default branch.
 7. Delete the release branch, after the tag is pushed: the tag is what keeps its commits.
+
+## A fix for a vulnerability
+
+A pushed branch is public at once, even without a pull request. The fix of a vulnerability that is not public yet follows the steps of [A fix for a supported version](#a-fix-for-a-supported-version), with these differences:
+
+1. The ticket is a security advisory (see [ticket-workflow.md](ticket-workflow.md#vulnerabilities)). Its identifier replaces the number of the ticket: the branch is named `GHSA-xxxx-xxxx-xxxx-<short description in snake_case>` and the commit messages start with `GHSA-xxxx-xxxx-xxxx : `.
+2. Develop, test and review everything locally, and push nothing before the fix is ready to be released. Run the tests in the development containers (see [testing.md](testing.md)).
+3. Push the branch and open the pull request. From then on, the fix is public: merge it as soon as the gates pass, and push the tag right after. Until the advisory is published, nothing that is pushed or written on GitHub explains how to exploit the vulnerability: neither the description of the branch, the commits and their files, nor the pull request.
+4. Once the release is published, publish the advisory with the affected versions and the fixed one, then bring the fix to `master`.

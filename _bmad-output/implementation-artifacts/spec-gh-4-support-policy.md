@@ -61,6 +61,7 @@ baseline_revision: '0215c9f7bd5bdf13a70c59659fffa691f1265cbc'
 - [x] `docs/dev/releases.md` -- mention the sentence, and add `## End of support`: before the release, update the table of `SECURITY.md` and the version of the README installation example; after it, put a notice linking to the new version at the top of the notes of the last release of the old line, keeping the existing notes -- repeatable procedure
 - [x] `docs/dev/git-workflow.md` -- only the supported line receives fixes, with a link to `SECURITY.md` -- the page currently implies any published version
 - [x] `README.md`, `ARCHITECTURE-SPINE.md` (AD-16) -- link to `SECURITY.md`; installation example on `v2.0.0` -- the README must not lead to an unsupported version
+- [x] `docs/dev/ticket-workflow.md`, `docs/dev/git-workflow.md` -- describe how a vulnerability that is not public yet is handled: its security advisory is the ticket, and nothing is pushed before the fix is ready to be released -- added by the maintainer after the review
 
 **Acceptance Criteria:**
 - Given `SECURITY.md`, when a user reads it, then `2.0.x` is supported, `1.0.x` is not, and the private reporting form is linked.
@@ -73,6 +74,7 @@ baseline_revision: '0215c9f7bd5bdf13a70c59659fffa691f1265cbc'
 - The version of the installation example in the README is an addition to the plan, in the task that already changes this file.
 - After the review: safe end-of-support commands, README example updated by every full release, tag pushed right after the merge, conversion of a v1 configuration linked from the notice, absolute link in the README, fix procedure moved to `2.0.x`.
 - Verified after the fixes: the publish step with a stub of `gh` gives the arguments of the three rows of the matrix; actionlint 1.7.7 reports nothing on `release.yml`; the relative links and anchors resolve; `git diff --check` is clean. The way the real `gh` combines `--notes` and `--generate-notes` is only documented by its help, and will be seen on the first full release.
+- After the review, the maintainer added the handling of private vulnerabilities to this ticket instead of a new one. This settles the finding on the public fix procedure, first routed to `defer`. These two sections were written after the three reviews, which do not cover them.
 
 ## Spec Change Log
 
@@ -89,7 +91,7 @@ Pass 1, 2026-12-30. BH = blind-hunter, EC = edge-case-hunter, VG = verification-
 | BH, EC, VG: README link dead in the archives | low | patch | `SECURITY.md` is not in the archives; an absolute URL is a direct correction |
 | BH, EC, VG: `git-workflow.md` still describes fixes of `1.0.x` | medium | patch | Example and last paragraph contradicted the policy |
 | BH: upgrade notice silent about the v1 syntax | medium | patch | Version 2 refuses a v1 configuration |
-| BH: security fixes follow a public procedure | medium | defer | Real, but the private fix process has to be discussed; new issue proposed |
+| BH: security fixes follow a public procedure | medium | patch | First deferred; the maintainer then chose to document the process in this ticket |
 | VG: publish step not tested by the gates | medium | defer | Predates this change and already in `deferred-work.md`; new issue proposed |
 | BH: only the last release of a line gets the notice | low | reject | Decision of the maintainer on the ticket |
 | BH: release does not check the table of `SECURITY.md` | low | reject | Documented step; a check would add a new gate |
