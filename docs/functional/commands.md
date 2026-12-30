@@ -71,7 +71,7 @@ outputs
 
 A state output shows the name of its state, here and in `explain` and the log. `nil` is an input that never reported. An output that was never commanded shows `none (never commanded)`.
 
-`events2mqtt explain <output>` shows how each policy of one output evaluates; `current` is the commanded state, `<- decides` marks the deciding policy and a decision held back by [`min_duration`](configuration.md#min_duration) shows the requested state and `held until <instant>`:
+`events2mqtt explain <output>` shows how each policy of one output evaluates; `current` is the commanded state, `<- decides` marks the deciding policy and a decision held back by [`min_duration`](configuration.md#min_duration) shows the requested state and `held until <instant>`: `<- decides <state>, held until <instant>` when a policy decides, and a last line `default -> <state>  held until <instant>` when `default` does. `status` and the log do not show holds:
 
 ```
 time zone: Europe/Paris

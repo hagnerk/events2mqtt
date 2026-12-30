@@ -849,9 +849,11 @@ outputs:
 
 const durationConfig = `inputs:
   want: {topic: t/w, field: mode, type: string, values: [heating, low, high, off]}
+  report: {topic: t/r, field: mode, type: string}
 outputs:
   boiler:
     topic: t/boiler/set
+    observed: report
     states:
       idle: {mode: idle}
       heating: {mode: heating}
@@ -985,5 +987,33 @@ func TestMinDurationTrace(t *testing.T) {
 	_, res = engine.Step(c, s, h0.Add(10*time.Minute), want("high"))
 	if got := engine.FormatTrace(res.Traces[0]); !strings.HasSuffix(got, "-> TRUE   <- decides") {
 		t.Errorf("released:\n%s", got)
+	}
+}
+
+// After a restart, neither the Reconnect Step nor an observed report waits for
+// the hold, and neither moves changed_at.
+func TestMinDurationReconnectAndObserved(t *testing.T) {
+	c := loadCfg(t, durationConfig, nil)
+	at := h0.Add(8 * time.Minute)
+	check := func(step string, s engine.State, res engine.Result, want string) {
+		t.Helper()
+		if published(res) != want {
+			t.Errorf("%s: published %q, want %q", step, published(res), want)
+		}
+		if want != "" && len(res.Publications) == 1 && string(res.Publications[0].Payload) != `{"mode":"idle"}` {
+			t.Errorf("%s: payload %s", step, res.Publications[0].Payload)
+		}
+		if e := engine.Export(s).Outputs["boiler"]; e.Value != "idle" || !e.ChangedAt.Equal(h0) {
+			t.Errorf("%s: entry %+v", step, e)
+		}
+	}
+	s, res := engine.Step(c, restoreBoiler(t, c, "idle"), at, engine.Reconnect{})
+	check("reconnect", s, res, "idle")
+	s, res = engine.Step(c, s, at, want("heating"))
+	check("request", s, res, "")
+	s, res = engine.Step(c, s, at, msg("t/r", `{"mode":"heating"}`))
+	check("observed", s, res, "idle")
+	if res.Deadline.Sub(at) != 7*time.Minute {
+		t.Errorf("%v left, want 7m", res.Deadline.Sub(at))
 	}
 }

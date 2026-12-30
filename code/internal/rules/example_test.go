@@ -69,6 +69,13 @@ func TestDocumentedThermostat(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	durations := map[string]time.Duration{}
+	for _, st := range c.Outputs()[0].States {
+		durations[st.Name] = st.MinDuration
+	}
+	if durations["ON"] != 5*time.Minute || durations["OFF"] != 30*time.Minute {
+		t.Errorf("minimum durations = %v, want ON 5m and OFF 30m", durations)
+	}
 	s, _ := engine.Restore(c, engine.Snapshot{})
 	now := time.Date(2026, 11, 2, 12, 0, 0, 0, time.UTC)
 	demand := func(state string) engine.Message {

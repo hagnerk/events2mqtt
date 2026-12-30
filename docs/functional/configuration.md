@@ -147,9 +147,31 @@ A report of a value that the input does not list in `values` is ignored with a w
 
 It is optional, and only accepted on a state output. Each key names a declared state and each value is a Go duration greater than 0. A state that is not listed has no minimum duration.
 
-A change of state is held until the *current* state has lasted its minimum duration, counted from the instant the output last changed (`changed_at`), whatever the requested state. With the values above, a request for `heating` made 5 minutes after the output turned `idle` is applied 10 minutes later. The state requested at the end of the hold is the one that applies: if the request has ended meanwhile, nothing is sent, and if another state is requested by then, that one is sent. The duration keeps counting across a restart. An output that was never commanded is not held, and a hold ends exactly at `changed_at` plus the duration; the engine wakes up at that instant. A re-send triggered by `observed` and the publication on reconnection are not changes, so a hold never delays them.
+A change of state is held until the *current* state has lasted its minimum duration, counted from the instant the output last changed (`changed_at`), whatever the requested state. With the values above, a request for `heating` made 5 minutes after the output turned `idle` is applied 10 minutes later. The state requested at the end of the hold is the one that applies: if the request has ended meanwhile, nothing is sent, and if another state is requested by then, that one is sent. The duration keeps counting across a restart. An output that was never commanded is not held. Without a state file, however, the first evaluation at startup runs before any message has arrived and commands `default` at once (unless a policy is already true without any input), so the minimum duration of that state then holds the first request. A hold ends exactly at `changed_at` plus the duration; the engine wakes up at that instant. A re-send triggered by `observed` and the publication on reconnection are not changes, so a hold never delays them.
 
-`explain` shows a held decision with the requested state and the end of the hold (RFC 3339, in the effective time zone). The header shows the state that is kept:
+`explain` shows a held decision with the requested state and the end of the hold (RFC 3339, in the effective time zone). The header shows the state that is kept. For example, with this fan:
+
+```yaml
+inputs:
+  humidity: {topic: zigbee2mqtt/bathroom_sensor, field: humidity, type: number}
+  motion: {topic: zigbee2mqtt/bathroom_motion, field: occupancy, type: bool}
+
+outputs:
+  fan:
+    topic: zigbee2mqtt/bathroom_fan/set
+    states:
+      off: {speed: off}
+      low: {speed: low}
+      high: {speed: high}
+    default: off
+    min_duration:
+      low: 10m
+    policies:
+      - {name: humid, when: humidity > 70, state: high}
+      - {name: presence, when: motion, state: low}
+```
+
+a change to `high` requested while the fan is held in `low` reads:
 
 ```
 fan = low (current: low)
@@ -200,6 +222,8 @@ The keys `min_on` and `min_off` no longer exist and are refused as unknown keys.
 ```
 
 An output that had only one of the two keys lists only that state.
+
+Keep the names `ON` and `OFF` if the saved state must carry over. After a state is renamed, a saved command under the old name is dropped with a warning at startup. The state decided from the saved inputs is then sent at once, even if the previous one had not lasted its minimum duration, and its own minimum duration starts from zero.
 
 With `observed`, v1 compared the report with `ON` or `OFF` whatever the `field` of the input. Each state now needs a key of that name: when the field is not `state`, add it with the value `ON` or `OFF`, for example `ON: {state: ON, state_l1: ON}` for the field `state_l1`. The key is sent with the rest of the payload; `ON: {state_l1: ON}` is enough for a device that takes it alone.
 
