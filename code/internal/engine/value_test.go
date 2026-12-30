@@ -218,3 +218,17 @@ outputs:
 	wantSent(t, res, "one", `{"v":2} reconnect`)
 	deadline(res, at(18, 31))
 }
+
+func TestValueTrace(t *testing.T) {
+	c := loadCfg(t, valueConfig, nil)
+	trace := func(res engine.Result) string { return engine.FormatTrace(res.Traces[0]) }
+	s, res := engine.Step(c, fresh(t, c), t0, engine.Reconnect{})
+	if got, want := trace(res), "one = nil (current: none)\n  value: a"; got != want {
+		t.Errorf("trace:\n%s", got)
+	}
+	s, _ = engine.Step(c, s, t0, msg("t/a", `{"temp":22.3}`))
+	_, res = engine.Step(c, s, t0, msg("t/a", `{"temp":22.4}`))
+	if got, want := trace(res), "one = 22.4 (current: 22.3)\n  value: a"; got != want {
+		t.Errorf("trace:\n%s", got)
+	}
+}

@@ -272,3 +272,38 @@ func TestInspectCommandsIgnoreBrokerSettings(t *testing.T) {
 		}
 	}
 }
+
+func TestStatusAndExplainShowAValue(t *testing.T) {
+	z := paris(t)
+	now := time.Date(2026, 10, 18, 12, 0, 0, 0, z)
+	e := newInspectEnv(t, now)
+	cfg := `inputs:
+  temp: {topic: z/temp, field: temperature, type: number}
+outputs:
+  valve: {topic: z/valve/set, value: temp, field: external_temperature_input}
+  unsent: {topic: z/other/set, value: temp, field: t}
+`
+	if err := os.WriteFile(e.env[config.EnvConfig], []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	last := now.Add(-time.Minute)
+	e.save(t, z, engine.Snapshot{
+		Inputs:  map[string]engine.Entry{"temp": {Value: 22.4, ChangedAt: last}},
+		Outputs: map[string]engine.Entry{"valve": {Value: 22.3, ChangedAt: last}},
+	})
+	r := e.run(t, "status")
+	want := `outputs
+  valve = 22.3 (changed 2026-10-18T11:59:00+02:00)
+  unsent = none (never commanded)
+`
+	if r.code != exitOK || !strings.HasSuffix(r.stdout, want) || r.stderr != "" {
+		t.Errorf("code=%d stderr=%q stdout:\n%s", r.code, r.stderr, r.stdout)
+	}
+	r = e.run(t, "explain", "valve")
+	want = `valve = 22.4 (current: 22.3)
+  value: temp
+`
+	if r.code != exitOK || !strings.HasSuffix(r.stdout, want) || r.stderr != "" {
+		t.Errorf("code=%d stderr=%q stdout:\n%s", r.code, r.stderr, r.stdout)
+	}
+}

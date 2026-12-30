@@ -882,7 +882,14 @@ outputs:
 	if err := h.stop(); err != nil {
 		t.Fatal(err)
 	}
-	if logs := h.logs.String(); !strings.Contains(logs, "reason=refresh") || !strings.Contains(logs, "state=22.4") {
+	logs := h.logs.String()
+	if !strings.Contains(logs, "reason=refresh") {
 		t.Errorf("logs:\n%s", logs)
+	}
+	// The change log, once: a refresh is not a change.
+	changes := changeLines(logs)
+	if len(changes) != 1 || !strings.Contains(changes[0], "output=valve state=22.4") ||
+		!strings.Contains(changes[0], `22.4 (current: none)\n  value: temp`) {
+		t.Errorf("change lines = %q", changes)
 	}
 }

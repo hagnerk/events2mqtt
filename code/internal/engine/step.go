@@ -177,7 +177,7 @@ func Step(c *Compiled, state State, now time.Time, trigger Trigger) (State, Resu
 				warn(o.Name, "nothing to publish: %q is not finite (%v)", o.Value, v)
 				ok = false
 			}
-			tr := Trace{Output: o.Name, Desired: "nil", Current: "none"}
+			tr := Trace{Output: o.Name, Value: o.Value, Desired: "nil", Current: "none"}
 			if cur.hasNumber {
 				tr.Current = formatNumber(cur.number)
 			}
