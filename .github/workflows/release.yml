@@ -1,5 +1,5 @@
-# Release workflow (AD-15). A tag named v* runs every gate; only when all of
-# them pass are the archives built and published.
+# Release workflow (AD-15). A tag named v* runs every gate of gates.yml; only
+# when all of them pass are the archives built and published.
 name: release
 
 on:
@@ -10,59 +10,10 @@ on:
 permissions:
   contents: read
 
-env:
-  GO_VERSION: "1.27.2"
-  STATICCHECK_VERSION: "v0.8.2"
-
 jobs:
   gates:
     name: gates
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: code
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-go@v5
-        with:
-          go-version: ${{ env.GO_VERSION }}
-          cache-dependency-path: code/go.sum
-
-      - name: gofmt
-        run: |
-          unformatted=$(gofmt -l .)
-          if [ -n "$unformatted" ]; then
-            echo "gofmt reports unformatted files:"
-            echo "$unformatted"
-            exit 1
-          fi
-
-      - name: go vet
-        run: |
-          go vet ./...
-          go vet -tags integration ./...
-
-      - name: staticcheck
-        run: |
-          go run honnef.co/go/tools/cmd/staticcheck@${STATICCHECK_VERSION} ./...
-          go run honnef.co/go/tools/cmd/staticcheck@${STATICCHECK_VERSION} -tags integration ./...
-
-      - name: Unit and scenario tests
-        # -race needs cgo, which is enabled for the test steps only. The
-        # release builds stay CGO_ENABLED=0.
-        env:
-          CGO_ENABLED: "1"
-        run: go test -race -count=1 ./...
-
-      - name: Integration tests
-        # Starts the Mosquitto broker of code/test/docker-compose.yml with the
-        # Docker available on the runner, runs the end-to-end test and stops it.
-        # -race needs cgo, enabled for the test steps only (release builds
-        # stay CGO_ENABLED=0).
-        env:
-          CGO_ENABLED: "1"
-        run: sh test/run-integration-tests.sh
+    uses: ./.github/workflows/gates.yml
 
   release:
     name: release
@@ -75,7 +26,7 @@ jobs:
 
       - uses: actions/setup-go@v5
         with:
-          go-version: ${{ env.GO_VERSION }}
+          go-version: ${{ needs.gates.outputs.go-version }}
           cache-dependency-path: code/go.sum
 
       - name: Build the archives

@@ -21,3 +21,7 @@ The end-to-end test runs the engine in-process, under a forged clock, against a 
 ```sh
 ssh root@go 'cd /workspace && CGO_ENABLED=1 EVENTS2MQTT_MQTT_HOST=mosquitto sh code/test/run-integration-tests.sh'
 ```
+
+## Continuous integration
+
+`.github/workflows/gates.yml` runs on every pull request, whatever its target branch: `gofmt`, `go vet`, staticcheck, the unit and scenario tests, and the end-to-end test. The release workflow runs the same gates before publishing anything (see [releases.md](releases.md)).

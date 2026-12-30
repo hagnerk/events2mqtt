@@ -263,7 +263,9 @@ flowchart TD
     - unit tests and scenario tests, with `-race`;
     - the integration script, with `-race`.
     
-    It then publishes `linux_amd64`, `linux_arm64`, `linux_armv7` and `darwin_arm64` archives with `checksums.txt`. A tag with a pre-release suffix (`vX.Y.Z-<suffix>`) is published as a GitHub pre-release.
+    The gates live in their own workflow (`gates.yml`), which also runs on every pull request.
+    
+    The release workflow then publishes `linux_amd64`, `linux_arm64`, `linux_armv7` and `darwin_arm64` archives with `checksums.txt`. A tag with a pre-release suffix (`vX.Y.Z-<suffix>`) is published as a GitHub pre-release.
 
 ### AD-16 — User documentation ships with the behavior
 
@@ -330,7 +332,7 @@ events2mqtt/
     functional/             # commands, settings, rule model, functions, known behaviors, example.yml
     dev/                    # setup, tests, releases, design study
   infra/dev/                # developer stack
-  .github/workflows/        # release.yml
+  .github/workflows/        # gates.yml, release.yml
   code/
     go.mod                  # module github.com/hagnerk/events2mqtt/code
     cmd/events2mqtt/        # main.go: CLI dispatch and wiring only
