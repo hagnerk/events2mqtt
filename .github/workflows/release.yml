@@ -45,8 +45,10 @@ jobs:
               CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" GOARM="$goarm" \
                 go build -trimpath -ldflags "-s -w -X main.Version=${VERSION}" \
                 -o "../${stage}/events2mqtt" ./cmd/events2mqtt
+              GOOS="$os" GOARCH="$arch" GOARM="$goarm" \
+                ./build/third-party-licenses.sh >"../${stage}/THIRD_PARTY_LICENSES"
             )
-            cp README.md "$stage/"
+            cp README.md LICENSE "$stage/"
             tar -C dist -czf "dist/${name}.tar.gz" "$name"
             rm -r "$stage"
           }
@@ -54,6 +56,15 @@ jobs:
           build linux arm64 "" linux_arm64
           build linux arm 7 linux_armv7
           build darwin arm64 "" darwin_arm64
+          for archive in dist/*.tar.gz; do
+            name=${archive#dist/}
+            name=${name%.tar.gz}
+            content=$(tar -tzf "$archive")
+            for file in events2mqtt README.md LICENSE THIRD_PARTY_LICENSES; do
+              printf '%s\n' "$content" | grep -Fxq "$name/$file" ||
+                { echo "$archive lacks $file" >&2; exit 1; }
+            done
+          done
           (cd dist && sha256sum ./*.tar.gz | sed 's# \./# #' > checksums.txt)
           cat dist/checksums.txt
 
