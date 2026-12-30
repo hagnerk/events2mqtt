@@ -33,7 +33,7 @@ The result is written on the ticket:
 - the description is corrected, so that it can be read alone;
 - a `## Plan` section of the description lists the micro-tasks as checkboxes, in the order they will be done. Each one is small enough for a single commit and says how it is verified.
 
-A part that can be reviewed and merged on its own becomes a sub-issue, with its own branch and pull request, rather than a micro-task. The sub-issue then goes through these same steps.
+A part that needs its own discussion and acceptance criteria becomes a sub-issue rather than a micro-task. The sub-issue goes through these same steps and has its own label, but its commits are made on the branch of the main ticket (see [git-workflow.md](git-workflow.md#sub-issues)).
 
 ## 3. Approve
 
@@ -41,7 +41,7 @@ The maintainer approves the plan explicitly. The ticket then goes from `01-to_pl
 
 ## 4. Implement
 
-The branch is created as described in [git-workflow.md](git-workflow.md). Each micro-task is checked on the ticket once its commit is made and verified.
+The branch is created as described in [git-workflow.md](git-workflow.md); a sub-issue uses the one of its main ticket. Each micro-task is checked on the ticket once its commit is made and verified.
 
 If the work shows that a decision was wrong or that something is missing, it stops: the ticket goes back to `01-to_plan`, a comment explains why, and the discussion resumes. Work that is discovered but does not belong to the ticket becomes a new issue.
 
