@@ -275,14 +275,14 @@ flowchart TD
     
     The gates live in their own workflow (`gates.yml`), which also runs on every pull request.
     
-    The release workflow then publishes `linux_amd64`, `linux_arm64`, `linux_armv7` and `darwin_arm64` archives with `checksums.txt`. Each archive holds the binary, `README.md`, `LICENSE` (MIT, from version 2.0.0 on) and a `THIRD_PARTY_LICENSES` file generated from the modules linked into that binary, which is not committed. A tag with a pre-release suffix (`vX.Y.Z-<suffix>`) is published as a GitHub pre-release.
+    The release workflow then publishes `linux_amd64`, `linux_arm64`, `linux_armv7` and `darwin_arm64` archives with `checksums.txt`. Each archive holds the binary, `README.md`, `LICENSE` (MIT, from version 2.0.0 on) and a `THIRD_PARTY_LICENSES` file generated from the modules linked into that binary, which is not committed. A tag with a pre-release suffix (`vX.Y.Z-<suffix>`) is published as a GitHub pre-release. The notes of a full release start with a sentence saying that only the latest minor version is supported, with a link to `SECURITY.md` on `master`.
 
 ### AD-16 — User documentation ships with the behavior
 
 - **Binds:** all user-visible behavior, `docs/`, `README.md`
 - **Prevents:** documentation that describes another version of the program.
 - **Rule:**
-  - **Where:** user documentation lives in `docs/` and `README.md`, in English. The README covers installation of the binary, the list of commands and the license. `docs/functional/` covers the details of each command (running a dry-run instance next to production included), the settings, the rule model and expression functions, the known behaviors, and `docs/functional/example.yml`. `docs/dev/` covers the development setup, the Git workflow, the tests, the releases and the design study.
+  - **Where:** user documentation lives in `docs/` and `README.md`, in English. The README covers installation of the binary, the list of commands and the license, and links to `SECURITY.md`, the only source of the support policy and of the way to report a vulnerability. `docs/functional/` covers the details of each command (running a dry-run instance next to production included), the settings, the rule model and expression functions, the known behaviors, and `docs/functional/example.yml`. `docs/dev/` covers the development setup, the Git workflow, the tests, the releases and the design study.
   - **When:** a change to user-visible behavior updates that documentation in the same change.
 
 ### AD-17 — MQTT adapter contract

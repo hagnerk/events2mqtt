@@ -77,11 +77,12 @@ jobs:
           # Only a tag that is exactly vX.Y.Z is a full release. Any other tag
           # (v0.9.0-rc.1, v1.0.0-beta, a mistyped v0.9.0rc1) is a pre-release.
           if printf '%s\n' "$VERSION" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
-            prerelease=
+            policy="https://github.com/$GITHUB_REPOSITORY/blob/master/SECURITY.md"
+            # gh puts --notes before the notes of --generate-notes.
+            set -- --notes "Only the latest minor version of Events2mqtt is supported: see the [support policy]($policy)."
           else
-            prerelease=--prerelease
+            set -- --prerelease
           fi
-          # $prerelease is intentionally unquoted: empty means no argument.
           gh release create "$VERSION" dist/*.tar.gz dist/checksums.txt \
             --repo "$GITHUB_REPOSITORY" --title "$VERSION" --generate-notes \
-            $prerelease
+            "$@"

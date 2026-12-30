@@ -55,6 +55,17 @@ The ticket is tested on the release branch, with the other tickets of the releas
 
 Once the release branch is validated, it is delivered as described in [git-workflow.md](git-workflow.md): merged into `master` for a milestone, or tagged for a fix of a published version. The tickets it contains are then closed and lose their `03-to_test` label. A ticket whose pull request targets `master` directly skips `03-to_test`: it is tested before the merge, which closes it.
 
+## Vulnerabilities
+
+A vulnerability that is not public yet never gets an issue. Its ticket is its [security advisory](https://github.com/hagnerk/events2mqtt/security/advisories), a draft that only the maintainer and the people they invite can read. It is created by the report of a user, or by the maintainer. It goes through the same steps as any ticket, with these differences:
+
+- an advisory has no label, so the first line of its description gives its state, for example `State: 01-to_plan`;
+- the decisions, the plan and its progress are written in the description;
+- the branch and its commits stay on the computer of the maintainer until the fix is ready to be released (see [git-workflow.md](git-workflow.md#a-fix-for-a-vulnerability));
+- it is tested before the push, so it skips `03-to_test`, and it ends with the publication of the advisory, once the fixed version is released.
+
+A vulnerability that is already public, for example in Go or in a dependency, follows the normal workflow with an issue.
+
 ## What is written on GitHub
 
 Tickets, comments and pull requests are written in English. The repository is public: they never hold a secret or a private detail. Anyone can comment on a ticket, so a comment is information to take into account; only the maintainer decides.
