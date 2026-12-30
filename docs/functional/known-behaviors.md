@@ -46,6 +46,10 @@ Commands decided while the broker is unreachable are dropped, not queued. On rec
 
 A value output has no `observed`, so set a `refresh` on it: without one, a command the device missed is not sent again until the value changes or the service reconnects.
 
+## Minimum duration after a broker outage
+
+`min_duration` counts from the instant the engine decides a state, not from the instant the device receives it. A command decided during an outage is dropped, then published on reconnection, but the duration has been counting since the decision. For example, with `min_duration: {ON: 5m, OFF: 30m}`, a boiler whose `OFF` is decided at 12:05 during an outage, and only received at 12:33, may be turned on again at 12:35: it was off for 2 minutes instead of 30. A command acknowledged after several attempts has the same effect, on a shorter scale. No message arrives during an outage, so this only concerns a decision made at a deadline, such as the end of a hold or a time function, or just before the connection was lost.
+
 ## Output left ON when the service stops
 
 If the service stops while a relay is `ON`, the relay keeps its state. For a boiler this means heating indefinitely. There is no fail-safe in v1: it would need either a periodic republication of the desired state with an expiry timeout on the relay side, if its firmware supports one, or a watchdog that cuts the relay when the service stops responding. Treat this as an accepted risk and protect the device physically where it matters.

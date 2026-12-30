@@ -42,3 +42,7 @@ Before its first value, an input is `nil`, and every comparison with it is false
 ## Manual change on an observed actuator
 
 When an output is linked through `observed`, the engine cannot tell a lost command from someone pressing the device's own button. In both cases it publishes its last command again as soon as the device reports a different state. A manual override must therefore bypass the relay physically.
+
+## Minimum duration after a broker outage
+
+`min_duration` counts from the decision (`changed_at`, AD-8), not from the delivery. A command dropped during an outage (AD-10) is published on reconnection without restarting the count, so the device may stay in its state for less than its minimum duration. This is an accepted gap, tracked by the ticket #14.
