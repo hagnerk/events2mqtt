@@ -1,0 +1,136 @@
+# Known vulnerabilities (AD-15). Every day, the source of the latest full release
+# is scanned for the released platforms, and the findings are reported in an
+# issue. A manual run can scan a branch instead, without opening any issue.
+name: vulncheck
+
+on:
+  schedule:
+    - cron: "23 5 * * *"
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch, tag or full commit hash to scan without opening any issue; it must contain .github/workflows/gates.yml. Empty to scan the latest release.
+        required: false
+        type: string
+
+permissions:
+  contents: read
+  issues: write
+
+# Two runs at the same time could open the same issue twice.
+concurrency:
+  group: vulncheck-${{ inputs.ref }}
+
+jobs:
+  scan:
+    name: scan
+    runs-on: ubuntu-latest
+    steps:
+      # The scripts come from this checkout, the code to scan from the next one:
+      # the latest release may be older than the scripts.
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      # Only the steps that call gh get the token: the scan runs downloaded code.
+      - name: Find the latest full release
+        id: release
+        if: ${{ !inputs.ref }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          tag=$(gh release view --json tagName --jq .tagName)
+          echo "tag=$tag" >>"$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || format('refs/tags/{0}', steps.release.outputs.tag) }}
+          path: target
+          persist-credentials: false
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: target/code/go.mod
+          cache-dependency-path: target/code/go.sum
+
+      - name: Read the Go version of the published binaries
+        if: ${{ !inputs.ref }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          set -eu
+          dist=$(mktemp -d)
+          gh release download "$TAG" --pattern '*.tar.gz' --dir "$dist"
+          : >"$dist/versions"
+          count=0
+          for archive in "$dist"/*.tar.gz; do
+            name=${archive##*/}
+            name=${name%.tar.gz}
+            tar -C "$dist" -xzf "$archive" "$name/events2mqtt"
+            line=$(go version "$dist/$name/events2mqtt")
+            echo "$name: go${line##* go}"
+            echo "${line##* go}" >>"$dist/versions"
+            count=$((count + 1))
+          done
+          [ "$count" = 4 ] || { echo "expected 4 archives, got $count" >&2; exit 1; }
+          version=$(sort -u "$dist/versions")
+          [ "$(printf '%s\n' "$version" | wc -l)" = 1 ] ||
+            { echo "the binaries are built with different Go versions" >&2; exit 1; }
+          echo "GO_VERSION=$version" >>"$GITHUB_ENV"
+
+      - name: Scan
+        id: scan
+        env:
+          REF: ${{ inputs.ref }}
+          TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          set -eu
+          echo "Scanned: ${REF:-release $TAG}"
+          findings=$RUNNER_TEMP/findings
+          status=0
+          sh code/build/scan-vulnerabilities.sh target/code >"$findings" || status=$?
+          cat "$findings"
+          case $status in
+          0) echo "No known reachable vulnerability." ;;
+          3)
+            if [ -n "$REF" ]; then
+              echo "Vulnerabilities found in $REF."
+              exit 1
+            fi
+            echo "findings=$findings" >>"$GITHUB_OUTPUT"
+            ;;
+          *) exit 1 ;;
+          esac
+
+      - name: Report the vulnerabilities
+        if: ${{ !inputs.ref && steps.scan.outputs.findings }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ steps.release.outputs.tag }}
+          FINDINGS: ${{ steps.scan.outputs.findings }}
+        run: sh code/build/report-vulnerabilities.sh "$TAG" "$FINDINGS"
+
+  reminder:
+    name: reminder
+    if: ${{ !inputs.ref }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: master
+          persist-credentials: false
+
+      - name: Check the age of the last commit on master
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          commit=$(git log -1 --format=%H)
+          date=$(git log -1 --format=%ct)
+          sh code/build/report-inactivity.sh "$commit" "$date"

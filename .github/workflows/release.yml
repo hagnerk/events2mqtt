@@ -1,5 +1,6 @@
-# Release workflow (AD-15). A tag named v* runs every gate of gates.yml; only
-# when all of them pass are the archives built and published.
+# Release workflow (AD-15). A tag named v* runs every gate of gates.yml and the
+# vulnerability scan; only when all of them pass are the archives built and
+# published.
 name: release
 
 on:
@@ -15,9 +16,27 @@ jobs:
     name: gates
     uses: ./.github/workflows/gates.yml
 
+  # Not a gate: pull requests are not checked for vulnerabilities.
+  vulnerabilities:
+    name: vulnerabilities
+    needs: gates
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ needs.gates.outputs.go-version }}
+          cache-dependency-path: code/go.sum
+
+      - name: Known vulnerabilities
+        env:
+          GO_VERSION: ${{ needs.gates.outputs.go-version }}
+        run: sh code/build/scan-vulnerabilities.sh
+
   release:
     name: release
-    needs: gates
+    needs: [gates, vulnerabilities]
     runs-on: ubuntu-latest
     permissions:
       contents: write
