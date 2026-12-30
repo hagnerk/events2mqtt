@@ -204,6 +204,8 @@ type options struct {
 	saveAtStart bool
 	connectErr  error
 	manual      bool
+	// compiled replaces the rules of rulesYAML.
+	compiled *engine.Compiled
 }
 
 func compile(t *testing.T) *engine.Compiled {
@@ -221,7 +223,10 @@ func compile(t *testing.T) *engine.Compiled {
 
 func run(t *testing.T, o options) *harness {
 	t.Helper()
-	compiled := compile(t)
+	compiled := o.compiled
+	if compiled == nil {
+		compiled = compile(t)
+	}
 	state, warns := engine.Restore(compiled, engine.Snapshot{})
 	if len(warns) != 0 {
 		t.Fatal(warns)
@@ -842,4 +847,49 @@ func TestStaleOnConnectingIsIgnored(t *testing.T) {
 	hd.OnConnected(2)
 	h.client.deliverGen(2, "t/switch", `{"action":"single"}`, false)
 	h.expect(boilerOff, lightOff, boilerOn, lightOn)
+}
+
+// A refresh is sent at its deadline and writes nothing.
+func TestRefreshSendsAgainWithoutSaving(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "rules.yaml")
+	cfg := `inputs:
+  temp: {topic: t/temp, field: temperature, type: number}
+outputs:
+  valve: {topic: t/valve/set, value: temp, field: external_temperature_input, refresh: 30m}
+`
+	if err := os.WriteFile(path, []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, err := rules.Load(path, time.UTC, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := run(t, options{compiled: c})
+	waitFor(t, "Connect", func() bool { return h.client.h().OnMessage != nil })
+	h.client.deliver("t/temp", `{"temperature":22.4}`, false)
+	want := pub{"t/valve/set", `{"external_temperature_input":22.4}`}
+	h.expect(want)
+	h.nextDone()(nil)
+	h.waitDeadline(30 * time.Minute)
+	saves := h.store.count()
+
+	h.clock.Advance(30 * time.Minute)
+	h.expect(want)
+	h.waitDeadline(time.Hour)
+	if got := h.store.count(); got != saves {
+		t.Errorf("a refresh saved the state: %d saves, want %d", got, saves)
+	}
+	if err := h.stop(); err != nil {
+		t.Fatal(err)
+	}
+	logs := h.logs.String()
+	if !strings.Contains(logs, "reason=refresh") {
+		t.Errorf("logs:\n%s", logs)
+	}
+	// The change log, once: a refresh is not a change.
+	changes := changeLines(logs)
+	if len(changes) != 1 || !strings.Contains(changes[0], "output=valve state=22.4") ||
+		!strings.Contains(changes[0], `22.4 (current: none)\n  value: temp`) {
+		t.Errorf("change lines = %q", changes)
+	}
 }

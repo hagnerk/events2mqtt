@@ -1,6 +1,6 @@
 # Rule configuration
 
-The rules are written in YAML, in one file or in a `conf.d/` directory. `events2mqtt check [path]` validates them (see [commands.md](commands.md)); [example.yml](example.yml) is a complete reference configuration, and [expressions.md](expressions.md) describes the expression language.
+The rules are written in YAML, in one file or in a `conf.d/` directory. `events2mqtt check [path]` validates them (see [commands.md](commands.md)); [example.yml](example.yml) is a complete reference configuration, [external-temperature.yml](external-temperature.yml) shows the value outputs, and [expressions.md](expressions.md) describes the expression language.
 
 ## Files and `conf.d/`
 
@@ -81,6 +81,8 @@ Latches follow these rules (expiry on every evaluation, events on each non-retai
 
 ## Outputs
 
+An output is of one of two kinds. A *state output* is commanded `ON` or `OFF` by its policies. A *value output* publishes a number (see [Value outputs](#value-outputs)); it is the one that has a `value` key.
+
 ```yaml
 outputs:
   boiler:
@@ -101,6 +103,26 @@ A policy `when` reads inputs, latches and derived states, never `state_age`.
 
 A configuration that defines nothing (no item in any file) is refused. `ON` and `OFF` are case-sensitive.
 
+### Value outputs
+
+A value output copies a number to a device, for example the temperature of a room thermometer to a thermostatic valve ([external-temperature.yml](external-temperature.yml)):
+
+```yaml
+outputs:
+  trv_living_room_temp:
+    topic: zigbee2mqtt/trv_living_room/set
+    value: living_room_temp              # a number: an input or a derived state
+    field: external_temperature_input    # the JSON key of the payload
+    refresh: 30m                         # optional, a Go duration of at least 1m
+```
+
+- `value` and `field` are both required. `value` is the bare name of an input of type `number` or of a derived state that returns a number, never an expression: declare a derived state to compute one, for example `(thermo_1 + thermo_2) / 2`.
+- `default`, `policies`, `min_on`, `min_off` and `observed` are refused on a value output, and `field` and `refresh` are refused without `value`.
+- The payload is a JSON object with the single key `field`, for example `{"external_temperature_input":22.4}`. The number is not rounded: a computed value may read `22.400000000000002`.
+- It is published when it differs from the last number published, on reconnection, and, with `refresh`, when that long has passed since the last publication, so that a device which expects a regular reading keeps receiving it. A change restarts the count. The minimum of `refresh` is 1 minute, longer than a full cycle of retries of a command.
+- With no rounding, a tiny difference in a computed value counts as a change and sends a message.
+- While the value is `nil` (a sensor that never reported) or not finite (a division by zero), nothing is published, on any occasion, and the last published number is kept. A value that is not finite logs a warning naming the output. A value that comes back after its refresh was due is sent at once. A value missing at a (re)connection is sent when it returns, even if it is the number last published.
+
 ## Time deadlines
 
 The engine wakes up on its own at the next instant the result of a rule may change, with no polling. Each of these reports its next change:
@@ -109,7 +131,8 @@ The engine wakes up on its own at the next instant the result of a rule may chan
 - `time_between`, at the next occurrence of either bound in the time zone;
 - `sun_below_horizon`, at the next sunrise or sunset (shifted by the offset); in a polar day or night with none within a year, it reports nothing;
 - a latch whose `reset_after` is running, at the instant it expires;
-- an output held by `min_on`/`min_off`, at the end of the hold.
+- an output held by `min_on`/`min_off`, at the end of the hold;
+- a value output with a `refresh` and a value to send, that long after its last publication.
 
 The engine wakes up at the earliest of them. A deadline may come early, never late. Time functions inside a latch transition `when` report nothing: a latch condition is evaluated only when a message arrives. After a wake-up the rules are evaluated like after a message.
 
@@ -127,9 +150,9 @@ The engine evaluates the rules on every input message, time deadline and (re)con
 
 1. Latches whose `reset_after` has elapsed expire (see Latches). The message then updates every input mapped to its topic. The payload must be a JSON object and `field` a top-level key. A payload that is not valid, a missing field, a value of the wrong type or a string that is not in the declared `values` leaves the last value in place and logs a warning naming the input. A message on a topic no input uses is ignored silently. Retained messages update inputs like any other.
 2. Latch events of the message are applied (see Latches). Derived states are computed in dependency order. A derived state that fails at run time (for example arithmetic on a never-seen input) logs a warning and is `nil`, so a condition that reads it does not match.
-3. Each output evaluates all its policies in order. The first policy whose `when` is true decides; when none is, `default` decides. Later policies are still evaluated for the trace, but are ignored.
+3. Each state output evaluates all its policies in order. The first policy whose `when` is true decides; when none is, `default` decides. Later policies are still evaluated for the trace, but are ignored.
    The `min_on`/`min_off` hold is then applied to the decision (see Outputs): the desired state of an output is the one after the hold.
-4. A command is published when the desired state differs from the last command (an output with no command yet always differs), when the output's `observed` input receives a valid report that differs from the last command, or on reconnection, which publishes every output. A report that differs re-sends the last command once per report, and does not change the instant of the last command. The payload is exactly `{"state":"ON"}` or `{"state":"OFF"}`.
+4. A state output publishes a command when the desired state differs from the last command (an output with no command yet always differs), when the output's `observed` input receives a valid report that differs from the last command, or on reconnection, which publishes every output (a value output without a value publishes when its value returns). A report that differs re-sends the last command once per report, and does not change the instant of the last command. The payload is exactly `{"state":"ON"}` or `{"state":"OFF"}`. A value output publishes its number as described in [Value outputs](#value-outputs).
 
 A bad payload gives one warning for each input mapped to the topic. The engine returns warnings and does not log them; the service logs them. An `Inspect` evaluation (used by `status` and `explain`) computes everything but publishes nothing and changes nothing.
 
@@ -139,6 +162,6 @@ An input that has never received a valid message is `nil` (see [expressions.md](
 
 ## Persisted state
 
-The state lives in `EVENTS2MQTT_STATE_FILE`, a JSON file with a `version` field. `run` is the only command that writes it, after every step that changes the state and when it stops, never in dry-run; `status` and `explain` only read it. The file holds the value and `changed_at` of every input that was seen, every latch that changed and every output that was commanded (the commanded state for an output) every `since()` instant as `{name, value, at}` and the last value of every derived state as `{name, value}`. Instants are RFC 3339 with the offset of the effective time zone. A never-seen input is absent. The writer replaces the file atomically (temporary file, fsync, rename), so `status` and `explain` never read a half-written file. When the rename is refused (a single-file bind mount: `EBUSY`, `EXDEV`) it rewrites the file in place with an fsync, which is not crash-safe: a crash during that write can leave a truncated file, read as unreadable at the next start. A file with an unknown `version` is copied to `<state file>.bak-v<version>` before the first save overwrites it. At startup `run` removes the `<state file>.tmp-*` files a crash left behind. See [commands.md](commands.md#run) for the details of `run`.
+The state lives in `EVENTS2MQTT_STATE_FILE`, a JSON file with a `version` field. `run` is the only command that writes it, after every step that changes the state and when it stops, never in dry-run; `status` and `explain` only read it. The file holds the value and `changed_at` of every input that was seen, every latch that changed and every output that was commanded (the commanded state for an output, or the last published number for a value output), every `since()` instant as `{name, value, at}` and the last value of every derived state as `{name, value}`. Instants are RFC 3339 with the offset of the effective time zone. A never-seen input is absent. The writer replaces the file atomically (temporary file, fsync, rename), so `status` and `explain` never read a half-written file. When the rename is refused (a single-file bind mount: `EBUSY`, `EXDEV`) it rewrites the file in place with an fsync, which is not crash-safe: a crash during that write can leave a truncated file, read as unreadable at the next start. A file with an unknown `version` is copied to `<state file>.bak-v<version>` before the first save overwrites it. At startup `run` removes the `<state file>.tmp-*` files a crash left behind. See [commands.md](commands.md#run) for the details of `run`.
 
-At load, an entry that no longer matches the rules (unknown name, undeclared latch value, changed input type) is dropped with one warning and the rest is kept. An unreadable file or an unknown version gives a warning and an empty start. A restored value has no age limit.
+At load, an entry that no longer matches the rules (unknown name, undeclared latch value, changed input type, an output that changed kind) is dropped with one warning and the rest is kept. An unreadable file or an unknown version gives a warning and an empty start. A restored value has no age limit.

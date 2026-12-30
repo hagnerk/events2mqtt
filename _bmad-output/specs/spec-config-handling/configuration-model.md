@@ -147,6 +147,29 @@ outputs:
 
 The engine publishes `{"state":"ON"}` or `{"state":"OFF"}`, the format Zigbee2MQTT expects on `<device>/set`. `state: ON` and `default: OFF` are shorthand for `{state: ON}` and `{state: OFF}`. Later versions may publish objects with more fields (`{state: ON, brightness: 80}`), compared field by field against the observed state. Zigbee2MQTT is the device abstraction, so the engine has no per-device-type logic.
 
+### Value outputs
+
+A value output sends a number instead of a state:
+
+```yaml
+outputs:
+  thermostat_living_room_temp:
+    topic: zigbee2mqtt/trv_living_room/set
+    value: living_room_temp              # a number input or a numeric derived state
+    field: external_temperature_input    # the JSON key of the payload
+    refresh: 30m                         # optional
+```
+
+- `value` and `field` are both required. `value` is a bare name, never an expression. `default`, `policies`, `min_on`, `min_off` and `observed` are refused with them, and `field` and `refresh` are refused without `value`.
+- The payload is a JSON object with the single key `field`. The number is sent unrounded.
+- It is published when it differs from the last number published, on reconnection, and when `refresh` has elapsed since the last publication. `refresh` is a reported deadline, not a periodic tick.
+- `refresh` is at least 1 minute, longer than a full retry cycle, so that the final error of an unacknowledged command (CAP-6) is reached.
+- A `nil` or non-finite value (a division by zero) publishes nothing and keeps the last published number; a non-finite one logs a warning. A value missing at reconnection is published once when it returns.
+
+## Arithmetic
+
+`+`, `-`, `*` and `/` on numbers are part of the rule model, in every expression. Arithmetic on a `nil` input is a runtime error: it is logged and the derived state is `nil`.
+
 ## Expression functions — CAP-7
 
 Each function that depends on time reports the next instant its value may change.
@@ -208,11 +231,18 @@ scenarios:
 
 - **`given`** sets a value either directly, or as `{value, since}` to give the instant it was last set. On a derived state, `{value, since}` seeds its `since` history, for example `any_motion: { value: false, since: "…" }`.
 - **A `then` step** first advances the clock to `at`, firing every deadline on the way. It then applies `set` as MQTT messages and plays `events` in order. It may also carry `events` of its own.
-- **`expect`** checks the state last commanded for each output.
+- **`expect`** checks the state or the number last commanded for each output.
 - **The reference fixture** (`reference.yaml`) runs `docs/functional/example.yml` and holds the complete set of reference scenarios.
 - **The latch fixture** (`latches.yaml`) holds an inline configuration with the `kitchen_level` latch above and the three-level button acceptance scenario (CAP-4).
 
 ## `explain` output — CAP-8
+
+A value output shows its number and its source instead of policies, with `nil` when there is no value and `none` before the first publication:
+
+```
+thermostat_living_room_temp = 22.4 (current: 22.3)
+  value: living_room_temp
+```
 
 ```
 $ events2mqtt explain boiler

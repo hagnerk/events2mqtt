@@ -588,8 +588,23 @@ func (b *builder) buildOutputs(schema engine.Schema, derivedNames map[string]boo
 			continue
 		}
 		path := b.itemPath("output", o.name)
+		if o.value.set {
+			if def, ok := b.buildValueOutput(o, path, schema); ok {
+				out = append(out, def)
+			}
+			continue
+		}
 		def := engine.OutputDef{Name: o.name, Topic: o.topic.v, Default: o.def.v, Observed: o.observed.v}
 		ok := b.topic(o.head, path, o.topic)
+		for _, k := range []struct {
+			key string
+			s   scalar
+		}{{"field", o.field}, {"refresh", o.refresh}} {
+			if k.s.set {
+				b.errorf(o.file, k.s.line, path, "key %q is only allowed with \"value\"", k.key)
+				ok = false
+			}
+		}
 		if b.required(o.head, path, o.def, "default") {
 			if o.def.v != "ON" && o.def.v != "OFF" {
 				b.errorf(o.file, o.def.line, path, "key \"default\": %q is not ON or OFF", o.def.v)
@@ -643,6 +658,61 @@ func (b *builder) buildOutputs(schema engine.Schema, derivedNames map[string]boo
 		}
 	}
 	return out
+}
+
+// minRefresh is longer than a full retry cycle of a command, so that a refresh
+// does not restart the count before the final error is reached.
+const minRefresh = time.Minute
+
+// buildValueOutput validates an output that publishes a number.
+func (b *builder) buildValueOutput(o *rawOutput, path string, schema engine.Schema) (engine.OutputDef, bool) {
+	def := engine.OutputDef{Name: o.name, Topic: o.topic.v, Value: o.value.v, Field: o.field.v}
+	ok := b.topic(o.head, path, o.topic)
+	ok = b.required(o.head, path, o.field, "field") && ok
+	for _, k := range []struct {
+		key string
+		s   scalar
+	}{{"default", o.def}, {"policies", o.policiesKey}, {"min_on", o.minOn}, {"min_off", o.minOff}, {"observed", o.observed}} {
+		if k.s.set {
+			b.errorf(o.file, k.s.line, path, "key %q is not allowed with \"value\"", k.key)
+			ok = false
+		}
+	}
+	d, dok := b.duration(o.head, path, "refresh", o.refresh)
+	if dok && o.refresh.set && d < minRefresh {
+		b.errorf(o.file, o.refresh.line, path, "key \"refresh\" must be at least 1m")
+		dok = false
+	}
+	def.Refresh = d
+	ok = b.checkValue(o, path, schema) && ok && dok
+	return def, ok
+}
+
+// checkValue checks that value is the bare name of a number input or of a
+// numeric derived state.
+func (b *builder) checkValue(o *rawOutput, path string, schema engine.Schema) bool {
+	if !b.required(o.head, path, o.value, "value") {
+		return false
+	}
+	name := o.value.v
+	item, known := schema[name]
+	switch kind := b.origins[name].kind; {
+	case !nameRE.MatchString(name):
+		b.errorf(o.file, o.value.line, path, "key \"value\": %q is not a name: give an input or a derived state, not an expression", name)
+	case b.failed[name]:
+		// The cause is already reported.
+	case kind == "latch":
+		b.errorf(o.file, o.value.line, path, "key \"value\": %q is a latch, not an input or a derived state", name)
+	case kind == "output":
+		b.errorf(o.file, o.value.line, path, "key \"value\": %q is an output, not an input or a derived state", name)
+	case !known:
+		b.errorf(o.file, o.value.line, path, "key \"value\": %q is not a declared input or derived state", name)
+	case item.Kind != engine.KindNumber:
+		b.errorf(o.file, o.value.line, path, "key \"value\": %q must be a number, found %s", name, item.Kind)
+	default:
+		return true
+	}
+	return false
 }
 
 // checkObserved checks that observed names a string input reporting ON and

@@ -1,16 +1,17 @@
 # Events2mqtt
 
-A headless rule engine for MQTT. It reads device messages (typically from Zigbee2MQTT), computes the desired state of every actuator from the current inputs and the time of day, and publishes a command only when that state changes. Rules are written in YAML; every operation is available from the CLI.
+A headless rule engine for MQTT. It reads device messages (typically from Zigbee2MQTT), computes the desired state of every actuator from the current inputs and the time of day, and publishes a command only when that state changes. It can also copy or compute a number, such as a room temperature, and send it to a device. Rules are written in YAML; every operation is available from the CLI.
 
 The documentation is in [docs](docs):
 
 - To write rules and run the service:
-  - [configuration.md](docs/functional/configuration.md): the rule model (inputs, derived states, latches, outputs), `conf.d/`, errors, time deadlines.
+  - [configuration.md](docs/functional/configuration.md): the rule model (inputs, derived states, latches, state and value outputs), `conf.d/`, errors, time deadlines.
   - [expressions.md](docs/functional/expressions.md): the expression language and its functions.
   - [commands.md](docs/functional/commands.md): the details of each command, reconnection, the state file, dry run and exit codes.
   - [settings.md](docs/functional/settings.md): the environment variables and the time zone.
   - [known-behaviors.md](docs/functional/known-behaviors.md): behaviors that follow from the model and are worth knowing.
   - [example.yml](docs/functional/example.yml): a complete reference configuration.
+  - [external-temperature.yml](docs/functional/external-temperature.yml): value outputs, to regulate thermostatic valves on a remote thermometer.
 - To work on the project:
   - [setup.md](docs/dev/setup.md): the Git hooks, the development containers and the GitHub App.
   - [ticket-workflow.md](docs/dev/ticket-workflow.md): how a ticket goes from the discussion to the pull request.

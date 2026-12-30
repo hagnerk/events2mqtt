@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"testing"
 	"time"
 
@@ -234,11 +235,17 @@ func (r *runner) expect(want map[string]string) {
 		if !outputNames[name] {
 			r.t.Fatalf("expect: %q is not an output", name)
 		}
-		got := "none"
+		got, same := "none", want[name] == "none"
 		if e, ok := snap.Outputs[name]; ok {
 			got = fmt.Sprint(e.Value)
+			same = got == want[name]
+			// A value output: compare as numbers, however the fixture writes it.
+			if f, isNumber := e.Value.(float64); isNumber {
+				w, err := strconv.ParseFloat(want[name], 64)
+				same = err == nil && w == f
+			}
 		}
-		if got != want[name] {
+		if !same {
 			r.t.Errorf("at %s: output %s = %s, want %s", r.clock.Now().In(r.zone).Format(time.RFC3339), name, got, want[name])
 		}
 	}

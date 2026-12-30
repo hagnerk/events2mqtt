@@ -22,9 +22,13 @@ type PolicyTrace struct {
 // Trace explains how one output got its desired state (AD-12).
 type Trace struct {
 	Output string
-	// Desired is "ON" or "OFF".
+	// Value names the source of a value output; empty for a state output.
+	Value string
+	// Desired is "ON" or "OFF"; for a value output its number, or "nil" when
+	// there is none.
 	Desired string
-	// Current is the commanded state at the start of the Step, or "none".
+	// Current is the commanded state (or number) at the start of the Step, or
+	// "none".
 	Current  string
 	Policies []PolicyTrace
 	// HeldUntil is the instant a min_on or min_off hold ends, when the
@@ -42,6 +46,9 @@ func FormatTrace(t Trace) string {
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s = %s (current: %s)", t.Output, t.Desired, t.Current)
+	if t.Value != "" {
+		b.WriteString("\n  value: " + t.Value)
+	}
 	for i, p := range t.Policies {
 		value := "FALSE"
 		if p.Value {

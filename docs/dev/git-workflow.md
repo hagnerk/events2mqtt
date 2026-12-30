@@ -14,6 +14,16 @@ By default, a working branch is named after its ticket: `#<ticket number>-<short
 
 The name has to be quoted in a shell, where a word that starts with `#` begins a comment.
 
+## Commit messages
+
+On the branch of a ticket, every commit message starts with the number of the ticket, then a space, a colon and a space: `#<ticket number> : <message>`. GitHub turns the number into a link to the ticket.
+
+```sh
+git commit -m '#1 : Specify the value outputs.'
+```
+
+In the editor opened by `git commit` or `git rebase`, Git takes a line that starts with `#` for a comment and removes it. Give the message with `-m`, or choose another comment character with `git config core.commentChar ';'`.
+
 ## A ticket
 
 ```sh

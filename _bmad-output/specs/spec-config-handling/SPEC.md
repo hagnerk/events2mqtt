@@ -49,15 +49,19 @@ The owner of a Zigbee home wants a different engine. The home has radiator valve
     - a `reset_after` timeout.
   - **success:** The three-level kitchen button scenario in `configuration-model.md` passes in its latch fixture: each press is consumed exactly once, no press is ignored, and the latch returns to its initial value after `reset_after`.
 - **CAP-5**
-  - **intent:** Each output declares a command topic, a default state, an ordered list of named policies (`when` → `state`) and `min_on`/`min_off` protection against short cycling.
+  - **intent:** An output is of one of two kinds, and declares a command topic in both.
+    - A *state output* declares a default state, an ordered list of named policies (`when` → `state`) and `min_on`/`min_off` protection against short cycling.
+    - A *value output* declares a `value` (the bare name of a number input or of a numeric derived state), a `field` (the JSON key of the payload) and an optional `refresh` (a duration of at least 1 minute). It takes none of `default`, `policies`, `min_on`, `min_off` and `observed`.
   - **success:**
     - The first policy whose condition is true decides the state, and the default applies when none is true.
     - A state change requested before `min_on` or `min_off` has elapsed is held back until that time.
-    - The engine publishes `{"state":"ON"}` or `{"state":"OFF"}` to the command topic.
+    - The engine publishes `{"state":"ON"}` or `{"state":"OFF"}` to the command topic of a state output.
+    - For a value output it publishes a JSON object with the single key `field`, holding the number unrounded. Nothing is published while the value is `nil` or not finite.
+    - A `refresh` below 1 minute stops the service at startup: it is longer than a full retry cycle, so the final error of CAP-6 is reached.
 - **CAP-6**
   - **intent:** The engine reconciles continuously. On every input change or time deadline, it recomputes every output and publishes only the outputs whose desired state differs from the last command.
   - **success:**
-    - Re-evaluating with no change publishes nothing.
+    - Re-evaluating with no change publishes nothing, except for a value output whose `refresh` is due: it sends its value again `refresh` after its last publication.
     - When an output is linked through `observed` to its actuator's reported state, a report that differs from the last command publishes that command again, once per report. This covers a lost command and a manual change on the device alike.
     - A command the broker does not acknowledge is sent again with backoff, at most 5 attempts in all, then an error names the output and its command topic. A resend is not a decision change.
 - **CAP-7**
@@ -77,7 +81,7 @@ The owner of a Zigbee home wants a different engine. The home has radiator valve
 - **CAP-11**
   - **intent:** The engine's state survives a restart. The following are saved to disk on every change and restored at startup:
     - input and latch values, each with the instant it last changed;
-    - each output's last command, with the instant it last changed;
+    - each output's last command (a state or a number), with the instant it last changed;
     - `since` instants.
     
     Restoring has no age limit: a restored value is the last known value, as if the service had never stopped.
@@ -94,14 +98,14 @@ The owner of a Zigbee home wants a different engine. The home has radiator valve
   - **intent:** The engine stays connected to the MQTT broker. After losing the connection, it reconnects automatically with backoff, subscribes again, and republishes the desired state of every output.
   - **success:**
     - When the broker is restarted, the engine connects and subscribes again without operator action.
-    - It then republishes every output once, even those with no detected difference.
+    - It then republishes every output once, even those with no detected difference. A value output whose value is `nil` or not finite publishes nothing then, and publishes once when its value is available again, even if it is the number last published.
     - Inputs keep their last values during the outage, and commands computed during the outage are not queued.
 - **CAP-13**
   - **intent:** The operator runs `events2mqtt check [path]` to validate a rule configuration without starting the service.
   - **success:** It reports the same errors as a refused startup and exits non-zero on any error. A `path` given on the command line overrides `EVENTS2MQTT_CONFIG`.
 - **CAP-14**
   - **intent:** The operator runs `events2mqtt status` to see the whole network at a glance.
-  - **success:** It lists every input, latch and output with its current value and the instant it last changed, plus the value of every derived state. These come from the state file of the running service, without contacting it.
+  - **success:** It lists every input, latch and output with its current value (a number for a value output) and the instant it last changed, plus the value of every derived state. These come from the state file of the running service, without contacting it.
 
 ## Constraints
 
@@ -133,7 +137,7 @@ The owner of a Zigbee home wants a different engine. The home has radiator valve
 - Detection of multi-press gestures inside the engine.
 - Incremental evaluation through a dependency graph.
 - TLS to the broker in v1; the connection is plaintext.
-- Publishing state objects with several fields (`brightness`, `color_temp`, …) or computed values in v1. `state: ON` is already shorthand for `{state: ON}`, so these can be added later without breaking existing configurations.
+- Publishing state objects with several fields (`brightness`, `color_temp`, …). `state: ON` is already shorthand for `{state: ON}`, so these can be added later without breaking existing configurations. A single number, computed or not, is published by a value output (CAP-5); custom payloads for each state, rounding and a change threshold are not provided.
 - A periodic safety tick. The engine wakes only on MQTT messages and reported deadlines.
 - A general-purpose scripting language such as Starlark.
 - Device protocols other than MQTT.
