@@ -173,7 +173,7 @@ The binary embeds the time zone database, so a host without the `tzdata` package
 
 ### The Git hooks
 
-The `infra/dev/data/claude` and `infra/dev/data/ssh` directories hold Claude's credentials and personal history, and the dev SSH key pair. Besides being excluded by `.gitignore`, they are protected by two hooks stored in `.githooks`: `pre-commit` refuses a commit that adds a file under these paths, even one forced with `git add -f`, and `pre-push` refuses to push a commit whose tree contains one, which also catches a commit made with `--no-verify`. Git does not enable versioned hooks on its own, so this has to be done once after cloning:
+The `infra/dev/data/claude`, `infra/dev/data/ssh` and `infra/dev/data/github-app` directories hold Claude's credentials and personal history, the dev SSH key pair and the private key of the GitHub App. Besides being excluded by `.gitignore`, they are protected by two hooks stored in `.githooks`: `pre-commit` refuses a commit that adds a file under these paths, even one forced with `git add -f`, and `pre-push` refuses to push a commit whose tree contains one, which also catches a commit made with `--no-verify`. Git does not enable versioned hooks on its own, so this has to be done once after cloning:
 
 ```sh
 git config core.hooksPath .githooks
@@ -220,6 +220,17 @@ The SSH host keys of `mosquitto` and `go` are kept in the `mosquitto-ssh` and `g
 ssh-keygen -R mosquitto
 ssh-keygen -R go
 ```
+
+### The GitHub App
+
+Claude pushes to the repository with the SSH key above, registered as a deploy key. For everything else on GitHub, such as pull requests, issues and releases, the `claude` container provides the [GitHub CLI](https://cli.github.com/) authenticated as a GitHub App. The app has to be given the permissions it needs (for instance read and write on *Contents*, *Issues* and *Pull requests*) and be installed on the repository. Its private key and settings then go in `infra/dev/data/github-app`, which is not versioned either:
+
+| File | Content |
+|---|---|
+| `private-key.pem` | A private key generated on the settings page of the app |
+| `app.env` | `GITHUB_APP_ID=<the App ID shown on that page>` and `GITHUB_APP_REPOSITORY=hagnerk/events2mqtt` |
+
+A GitHub App cannot log in like a user. It signs a short-lived JSON Web Token with its private key and exchanges it for an installation token, which expires after one hour. In the container, `gh` is a wrapper that does this on every call: it runs `github-app-token`, which prints the current installation token from its cache in `~/.cache/github-app`, or requests a new one when it has less than five minutes left, and passes it to the GitHub CLI through `GH_TOKEN`. The token is restricted to the configured repository. Without `private-key.pem`, or when `GH_TOKEN` is already set, `gh` runs as is. Another tool can use the same token with `GH_TOKEN=$(github-app-token)`.
 
 ## Tests
 

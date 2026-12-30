@@ -1,3 +1,4 @@
 # Paths that must never reach the repository, sourced by the hooks of this directory.
-# They hold Claude's credentials and personal history, and the dev SSH key pair.
-PROTECTED_PATHS="infra/dev/data/claude infra/dev/data/ssh"
+# They hold Claude's credentials and personal history, the dev SSH key pair and the
+# private key of the GitHub App.
+PROTECTED_PATHS="infra/dev/data/claude infra/dev/data/ssh infra/dev/data/github-app"
