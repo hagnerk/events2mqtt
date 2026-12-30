@@ -13,6 +13,7 @@ The documentation is in [docs](docs):
   - [example.yml](docs/functional/example.yml): a complete reference configuration.
 - To work on the project:
   - [setup.md](docs/dev/setup.md): the Git hooks, the development containers and the GitHub App.
+  - [git-workflow.md](docs/dev/git-workflow.md): which branch to start from, and where to merge it.
   - [testing.md](docs/dev/testing.md): how to run the tests.
   - [releases.md](docs/dev/releases.md): how a release is published.
   - [preliminary_study.md](docs/dev/preliminary_study.md): the design study.
