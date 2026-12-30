@@ -327,7 +327,7 @@ flowchart TD
 
 | Name | Version |
 | --- | --- |
-| Go toolchain | 1.27.2 |
+| Go toolchain | 1.27.5 (`toolchain` line of `go.mod`) |
 | `go.mod` directive | `go 1.26.0` |
 | `github.com/expr-lang/expr` | v1.17.8 |
 | `github.com/eclipse/paho.mqtt.golang` | v1.5.1 (MQTT 3.1.1) |
