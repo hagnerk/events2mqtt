@@ -1,6 +1,6 @@
 # Rule configuration
 
-The rules are written in YAML, in one file or in a `conf.d/` directory. `events2mqtt check [path]` validates them (see the README); `doc/example.yml` is a complete reference configuration, and [expressions.md](expressions.md) describes the expression language.
+The rules are written in YAML, in one file or in a `conf.d/` directory. `events2mqtt check [path]` validates them (see the README); [example.yml](example.yml) is a complete reference configuration, and [expressions.md](expressions.md) describes the expression language.
 
 ## Files and `conf.d/`
 

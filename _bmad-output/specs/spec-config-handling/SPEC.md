@@ -9,7 +9,7 @@ companions:
   - stack.md
   - architecture-diagrams.md
 sources:
-  - ../../../doc/preliminary_study.md
+  - ../../../docs/dev/preliminary_study.md
 ---
 
 > **Canonical contract.** This SPEC and the files in `companions:` are the complete, preservation-validated contract for what to build, test, and validate. Source documents listed in frontmatter are for traceability — consult them only if you need narrative rationale or prose color this contract intentionally omits.
@@ -143,8 +143,8 @@ The owner of a Zigbee home wants a different engine. The home has radiator valve
 
 ## Success signal
 
-- Every behavior of the reference installation (`reference-installation.md`) is a scenario in the reference test fixture, which runs `doc/example.yml`. `go test` passes on it under a simulated clock.
-- A Go integration test runs `doc/example.yml` end to end. It runs the engine in-process with a forged clock, connects it to a Mosquitto broker, and feeds it simulated Zigbee2MQTT messages. The production binary has no test-only clock option. The test shows two things:
+- Every behavior of the reference installation (`reference-installation.md`) is a scenario in the reference test fixture, which runs `docs/functional/example.yml`. `go test` passes on it under a simulated clock.
+- A Go integration test runs `docs/functional/example.yml` end to end. It runs the engine in-process with a forged clock, connects it to a Mosquitto broker, and feeds it simulated Zigbee2MQTT messages. The production binary has no test-only clock option. The test shows two things:
   - When the forged clock reaches 23:00, the engine publishes `{"state":"OFF"}` to `zigbee2mqtt/boiler_relay/set` while a valve still reports `heat`, unless a room is below 7 °C.
   - `explain` for `boiler` names `night-cutoff` as the deciding policy.
 - Acceptance never depends on real hardware.

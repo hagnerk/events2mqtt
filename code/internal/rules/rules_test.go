@@ -83,9 +83,9 @@ const base = `inputs:
 `
 
 func TestReferenceFile(t *testing.T) {
-	c, errs := loadPath(t, "../../../doc/example.yml", "", testCoords)
+	c, errs := loadPath(t, "../../../docs/functional/example.yml", "", testCoords)
 	if errs != nil {
-		t.Fatalf("doc/example.yml: %v", errs)
+		t.Fatalf("docs/functional/example.yml: %v", errs)
 	}
 	if n := len(c.Inputs()); n != 10 {
 		t.Errorf("inputs = %d, want 10", n)
@@ -114,7 +114,7 @@ func TestReferenceFile(t *testing.T) {
 }
 
 func TestReferenceFileNeedsCoordinates(t *testing.T) {
-	_, errs := loadPath(t, "../../../doc/example.yml", "", nil)
+	_, errs := loadPath(t, "../../../docs/functional/example.yml", "", nil)
 	wantContains(t, errs, `derived "night"`, "EVENTS2MQTT_LATITUDE and EVENTS2MQTT_LONGITUDE")
 	if len(errs) != 1 {
 		t.Errorf("want only the sun error (dependents are skipped), got:\n%s", strings.Join(errs, "\n"))
@@ -151,11 +151,11 @@ func summary(c *engine.Compiled) string {
 }
 
 func TestSplitEqualsMerged(t *testing.T) {
-	single, errs := loadPath(t, "../../../doc/example.yml", "", testCoords)
+	single, errs := loadPath(t, "../../../docs/functional/example.yml", "", testCoords)
 	if errs != nil {
 		t.Fatal(errs)
 	}
-	data, err := os.ReadFile("../../../doc/example.yml")
+	data, err := os.ReadFile("../../../docs/functional/example.yml")
 	if err != nil {
 		t.Fatal(err)
 	}

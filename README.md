@@ -4,10 +4,10 @@ A headless rule engine for MQTT. It reads device messages (typically from Zigbee
 
 Documentation:
 
-- [doc/configuration.md](doc/configuration.md): the rule model (inputs, derived states, latches, outputs), `conf.d/`, errors, time deadlines.
-- [doc/expressions.md](doc/expressions.md): the expression language and its functions.
-- [doc/known-behaviors.md](doc/known-behaviors.md): behaviors that follow from the model and are worth knowing.
-- [doc/example.yml](doc/example.yml): a complete reference configuration.
+- [docs/functional/configuration.md](docs/functional/configuration.md): the rule model (inputs, derived states, latches, outputs), `conf.d/`, errors, time deadlines.
+- [docs/functional/expressions.md](docs/functional/expressions.md): the expression language and its functions.
+- [docs/functional/known-behaviors.md](docs/functional/known-behaviors.md): behaviors that follow from the model and are worth knowing.
+- [docs/functional/example.yml](docs/functional/example.yml): a complete reference configuration.
 
 ## Installation
 
@@ -74,7 +74,7 @@ From then on the service reacts to three things: a message on a subscribed topic
 
 ### `check`
 
-`events2mqtt check [path]` loads the rule configuration, a YAML file or a `conf.d/` directory (see [doc/configuration.md](doc/configuration.md)), and validates it without starting the service. The `path` argument, when given, is used instead of `EVENTS2MQTT_CONFIG`.
+`events2mqtt check [path]` loads the rule configuration, a YAML file or a `conf.d/` directory (see [docs/functional/configuration.md](docs/functional/configuration.md)), and validates it without starting the service. The `path` argument, when given, is used instead of `EVENTS2MQTT_CONFIG`.
 
 - A valid configuration prints a summary on stdout and exits with `0`:
 
@@ -234,9 +234,9 @@ A GitHub App cannot log in like a user. It signs a short-lived JSON Web Token wi
 
 ## Tests
 
-`go test -race ./...` in `code/` (which needs `CGO_ENABLED=1` and a C compiler) runs the unit tests and the behavior scenarios of `code/internal/scenario/testdata/` (see `doc/configuration.md`). Scenarios run the documented example configuration under a simulated clock.
+`go test -race ./...` in `code/` (which needs `CGO_ENABLED=1` and a C compiler) runs the unit tests and the behavior scenarios of `code/internal/scenario/testdata/` (see `docs/functional/configuration.md`). Scenarios run the documented example configuration under a simulated clock.
 
-The end-to-end test runs the engine in-process, under a forged clock, against a real Mosquitto broker and `doc/example.yml`; it is behind the `integration` build tag. `code/test/run-integration-tests.sh` starts the broker of `code/test/docker-compose.yml` (plaintext, port 1883, no authentication), runs `go test -race -tags integration ./...` with `EVENTS2MQTT_MQTT_HOST` and `EVENTS2MQTT_MQTT_PORT` set, and tears the broker down. When `EVENTS2MQTT_MQTT_HOST` is already set, the script uses that broker and starts nothing, which is how to run it in the development containers (`EVENTS2MQTT_MQTT_HOST=mosquitto`).
+The end-to-end test runs the engine in-process, under a forged clock, against a real Mosquitto broker and `docs/functional/example.yml`; it is behind the `integration` build tag. `code/test/run-integration-tests.sh` starts the broker of `code/test/docker-compose.yml` (plaintext, port 1883, no authentication), runs `go test -race -tags integration ./...` with `EVENTS2MQTT_MQTT_HOST` and `EVENTS2MQTT_MQTT_PORT` set, and tears the broker down. When `EVENTS2MQTT_MQTT_HOST` is already set, the script uses that broker and starts nothing, which is how to run it in the development containers (`EVENTS2MQTT_MQTT_HOST=mosquitto`).
 
 ## Releases
 

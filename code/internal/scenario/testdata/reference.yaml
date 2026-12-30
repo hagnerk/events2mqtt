@@ -2,7 +2,7 @@
 # reference.yaml - reference scenarios of the Events2mqtt rule engine
 #
 # Replayed by `go test` under a simulated clock (never by the binary). They
-# run the documented example configuration, doc/example.yml, and cover every
+# run the documented example configuration, docs/functional/example.yml, and cover every
 # behavior of the reference installation.
 #
 #   settings  : time zone and coordinates the scenarios run with
@@ -18,7 +18,7 @@ settings:
   latitude: 48.58          # Strasbourg, for sun_below_horizon
   longitude: 7.75
 
-config: ../../../../doc/example.yml
+config: ../../../../docs/functional/example.yml
 
 scenarios:
   - name: a valve requests heat while someone is home, night cutoff at 23:00

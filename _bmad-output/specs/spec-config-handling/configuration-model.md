@@ -188,7 +188,7 @@ settings:
   timezone: Europe/Paris
   latitude: 48.58                        # only if the config uses sun_below_horizon
   longitude: 7.75
-config: ../../../../doc/example.yml
+config: ../../../../docs/functional/example.yml
 scenarios:
   - name: home empty for 30 minutes
     at: "2026-11-02T15:00:00"            # simulated local time at start
@@ -209,7 +209,7 @@ scenarios:
 - **`given`** sets a value either directly, or as `{value, since}` to give the instant it was last set. On a derived state, `{value, since}` seeds its `since` history, for example `any_motion: { value: false, since: "…" }`.
 - **A `then` step** first advances the clock to `at`, firing every deadline on the way. It then applies `set` as MQTT messages and plays `events` in order. It may also carry `events` of its own.
 - **`expect`** checks the state last commanded for each output.
-- **The reference fixture** (`reference.yaml`) runs `doc/example.yml` and holds the complete set of reference scenarios.
+- **The reference fixture** (`reference.yaml`) runs `docs/functional/example.yml` and holds the complete set of reference scenarios.
 - **The latch fixture** (`latches.yaml`) holds an inline configuration with the `kitchen_level` latch above and the three-level button acceptance scenario (CAP-4).
 
 ## `explain` output — CAP-8

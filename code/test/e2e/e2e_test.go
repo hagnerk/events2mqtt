@@ -52,7 +52,7 @@ func (l *lockedBuffer) String() string {
 // the environment, the rest is fixed by the test.
 func settings(t *testing.T, stateFile string, dryRun bool) config.Settings {
 	t.Helper()
-	config1, err := filepath.Abs("../../../doc/example.yml")
+	config1, err := filepath.Abs("../../../docs/functional/example.yml")
 	if err != nil {
 		t.Fatal(err)
 	}

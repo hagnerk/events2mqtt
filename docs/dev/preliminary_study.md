@@ -285,7 +285,7 @@ An actuator that publishes its own state (the boiler relay on `zigbee2mqtt/relai
 
 ## 7. Complete annotated example
 
-The `doc/example.yml` file provided with this documentation contains a complete configuration. Here is its logic.
+The `docs/functional/example.yml` file provided with this documentation contains a complete configuration. Here is its logic.
 
 ### Hardware
 

@@ -1,6 +1,6 @@
 # Reference Installation
 
-This is the acceptance target for the success signal. It is verified only with simulated data: the reference test fixture replayed by `go test` under a simulated clock, and end-to-end runs against a Mosquitto broker. Device names and topics are illustrative and do not have to match a real installation. Its runnable version is `doc/example.yml`, and its scenarios live in the reference fixture `code/internal/scenario/testdata/reference.yaml`. All three must stay consistent.
+This is the acceptance target for the success signal. It is verified only with simulated data: the reference test fixture replayed by `go test` under a simulated clock, and end-to-end runs against a Mosquitto broker. Device names and topics are illustrative and do not have to match a real installation. Its runnable version is `docs/functional/example.yml`, and its scenarios live in the reference fixture `code/internal/scenario/testdata/reference.yaml`. All three must stay consistent.
 
 ## Hardware
 

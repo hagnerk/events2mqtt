@@ -5,3 +5,7 @@
 #
 # [agents.bmad-agent-pm]
 # description = "Prefers short, bulleted PRDs over narrative drafts."
+
+# The documentation directory was renamed after the installation of BMad.
+[modules.bmm]
+project_knowledge = "docs"

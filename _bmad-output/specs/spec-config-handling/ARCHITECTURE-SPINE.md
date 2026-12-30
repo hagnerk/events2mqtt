@@ -238,7 +238,7 @@ flowchart TD
 - **Binds:** acceptance, `internal/scenario`, `code/test`
 - **Prevents:** scenarios leaking into user configuration, a documented example that no longer works, and two scenario runners with different time semantics.
 - **Rule:**
-  - **Fixtures:** scenarios are YAML fixture files under `code/` testdata, never under `doc/`. Each fixture holds:
+  - **Fixtures:** scenarios are YAML fixture files under `code/` testdata, never under `docs/`. Each fixture holds:
     - `settings` (`timezone`, optional `latitude` and `longitude`);
     - `config`, either a path relative to the fixture or an inline mapping;
     - `scenarios`, with the fields `name`, `at`, `given`, `events`, `expect` and `then`.
@@ -247,7 +247,7 @@ flowchart TD
     - A `Reconnect` Step runs at `at`.
     - Each `then` step first advances the forged clock deadline by deadline, running a `Deadline` Step at each. It then turns `set` into synthetic messages on each input's topic and field, and plays `events` in order, each as a `Message` Step.
     - `expect` compares the commanded state after the last Step.
-  - **Reference fixture:** it points at `doc/example.yml` and covers every behavior in `reference-installation.md`. The change that introduces strict decoding or `since()` migrates `doc/example.yml` and moves its scenarios into this fixture.
+  - **Reference fixture:** it points at `docs/functional/example.yml` and covers every behavior in `reference-installation.md`. The change that introduces strict decoding or `since()` migrates `docs/functional/example.yml` and moves its scenarios into this fixture.
   - **End-to-end test:** it sits in `code/test/e2e` behind `//go:build integration`. It runs the engine in-process with the forged clock against Mosquitto and feeds it simulated Zigbee2MQTT messages. It finds the broker through `internal/config`.
   - **Harness:** ratified from mqtt2bdd: `code/test/docker-compose.yml` (Mosquitto) and `code/test/run-integration-tests.sh`, used both locally and in CI. `infra/dev` remains the developer stack.
   - **Binary:** the production binary has no test-only clock option.
@@ -267,10 +267,10 @@ flowchart TD
 
 ### AD-16 — User documentation ships with the behavior
 
-- **Binds:** all user-visible behavior, `doc/`, `README.md`
+- **Binds:** all user-visible behavior, `docs/`, `README.md`
 - **Prevents:** documentation that describes another version of the program.
 - **Rule:**
-  - **Where:** user documentation lives in `doc/` and `README.md`, in English. The README covers installation of the binary, settings, the CLI, and running a dry-run instance next to production. `doc/` covers the rule model and expression functions, the known behaviors, and `doc/example.yml`.
+  - **Where:** user documentation lives in `docs/` and `README.md`, in English. The README covers installation of the binary, settings, the CLI, and running a dry-run instance next to production. `docs/` covers the rule model and expression functions, the known behaviors, and `docs/functional/example.yml`.
   - **When:** a change to user-visible behavior updates that documentation in the same change.
 
 ### AD-17 — MQTT adapter contract
@@ -326,7 +326,9 @@ flowchart TD
 ```text
 events2mqtt/
   README.md                 # installation, settings, CLI
-  doc/                      # rule model, functions, known behaviors, example.yml
+  docs/
+    functional/             # rule model, functions, known behaviors, example.yml
+    dev/                    # design study
   infra/dev/                # developer stack
   .github/workflows/        # release.yml
   code/
@@ -379,7 +381,7 @@ sequenceDiagram
 | CAP-11 persistence | `store`, `engine`, `service` | AD-9, AD-10 |
 | CAP-12 reconnection | `mqtt`, `service` | AD-10, AD-17 |
 | Acceptance | `scenario`, `code/test` | AD-14 |
-| Delivery, docs, operations | CI, `doc/`, README | AD-15, AD-16, AD-18 |
+| Delivery, docs, operations | CI, `docs/`, README | AD-15, AD-16, AD-18 |
 
 ## Spec Amendments
 
@@ -395,7 +397,7 @@ This spine changes the spec package. These files must be updated so that the spe
 - **stack.md and architecture-diagrams.md:** `go 1.26.0`, and the `Step` contract instead of `Reconcile`.
 - **known-behaviors.md:** `not x` and `!=` on a never-seen (`nil`) input are true.
 - **reference-installation.md:** `home_presence` is written with `any()` plus `since()`, and scenarios are verified by `go test`.
-- **doc/example.yml and doc/preliminary_study.md:** aligned with the above. The example's scenarios move to the reference fixture (AD-14).
+- **docs/functional/example.yml and docs/dev/preliminary_study.md:** aligned with the above. The example's scenarios move to the reference fixture (AD-14).
 
 ## Deferred
 
