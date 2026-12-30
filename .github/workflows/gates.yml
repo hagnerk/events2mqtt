@@ -54,6 +54,15 @@ jobs:
           go run honnef.co/go/tools/cmd/staticcheck@${STATICCHECK_VERSION} ./...
           go run honnef.co/go/tools/cmd/staticcheck@${STATICCHECK_VERSION} -tags integration ./...
 
+      - name: Third-party licenses
+        # The release archives carry these notices. A linked dependency without
+        # a license file fails here, on the pull request.
+        run: |
+          GOOS=linux GOARCH=amd64 ./build/third-party-licenses.sh >/dev/null
+          GOOS=linux GOARCH=arm64 ./build/third-party-licenses.sh >/dev/null
+          GOOS=linux GOARCH=arm GOARM=7 ./build/third-party-licenses.sh >/dev/null
+          GOOS=darwin GOARCH=arm64 ./build/third-party-licenses.sh >/dev/null
+
       - name: Unit and scenario tests
         # -race needs cgo, which is enabled for the test steps only. The
         # release builds stay CGO_ENABLED=0.

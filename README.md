@@ -1,5 +1,7 @@
 # Events2mqtt
 
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow)](LICENSE)
+
 A headless rule engine for MQTT. It reads device messages (typically from Zigbee2MQTT), computes the desired state of every actuator from the current inputs and the time of day, and publishes a command only when that state changes. A state has a name and the JSON object to send, both chosen in the rules. It can also copy or compute a number, such as a room temperature, and send it to a device. Rules are written in YAML; every operation is available from the CLI.
 
 The documentation is in [docs](docs):
@@ -28,6 +30,8 @@ Version 2.0.0 changes the syntax of the state outputs: a v1 configuration is ref
 ## Installation
 
 Each release publishes statically linked binaries for `linux_amd64`, `linux_arm64`, `linux_armv7` and `darwin_arm64`, as `events2mqtt_<version>_<platform>.tar.gz` archives with a `checksums.txt` file, on the [releases page](https://github.com/hagnerk/events2mqtt/releases). There is no Docker image, and `go install` is not supported.
+
+Each archive holds the `events2mqtt` binary, `README.md`, `LICENSE` and `THIRD_PARTY_LICENSES`, the licenses of the code linked into the binary.
 
 Download the archive for your platform and its checksums, verify and install it. For example on an Alpine LXC container on an x86-64 Proxmox host (use `linux_arm64` or `linux_armv7` for ARM boards):
 
@@ -63,3 +67,9 @@ events2mqtt <command> [argument]
 `events2mqtt` alone only prints help; it never starts the service.
 
 The commands are configured with `EVENTS2MQTT_*` environment variables, listed in [settings.md](docs/functional/settings.md). Each command is described in [commands.md](docs/functional/commands.md).
+
+## License
+
+From version 2.0.0 on, Events2mqtt is released under the [MIT License](LICENSE).
+
+The licenses of its dependencies are in the `THIRD_PARTY_LICENSES` file of each release archive. The [BMAD](https://github.com/bmad-code-org/BMAD-METHOD) files in `_bmad` and `.claude/skills/bmad-*` are under [their own MIT License](_bmad/LICENSE).

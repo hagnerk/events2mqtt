@@ -269,19 +269,20 @@ flowchart TD
   - **Binary:** delivery is a statically linked binary (`CGO_ENABLED=0`, `-ldflags "-s -w -X main.Version=…"`), installed by dropping it into a Proxmox Alpine LXC. No Docker image is shipped, and `go install` is unsupported, since the module lives in `code/`.
   - **Workflow:** a tag-triggered GitHub Actions workflow, modelled on mqtt2bdd, runs the following gates, any failure blocking the release:
     - gofmt, `go vet` and staticcheck;
+    - generation of the third-party license notices (`code/build/third-party-licenses.sh`) for the four released platforms;
     - unit tests and scenario tests, with `-race`;
     - the integration script, with `-race`.
     
     The gates live in their own workflow (`gates.yml`), which also runs on every pull request.
     
-    The release workflow then publishes `linux_amd64`, `linux_arm64`, `linux_armv7` and `darwin_arm64` archives with `checksums.txt`. A tag with a pre-release suffix (`vX.Y.Z-<suffix>`) is published as a GitHub pre-release.
+    The release workflow then publishes `linux_amd64`, `linux_arm64`, `linux_armv7` and `darwin_arm64` archives with `checksums.txt`. Each archive holds the binary, `README.md`, `LICENSE` (MIT, from version 2.0.0 on) and a `THIRD_PARTY_LICENSES` file generated from the modules linked into that binary, which is not committed. A tag with a pre-release suffix (`vX.Y.Z-<suffix>`) is published as a GitHub pre-release.
 
 ### AD-16 — User documentation ships with the behavior
 
 - **Binds:** all user-visible behavior, `docs/`, `README.md`
 - **Prevents:** documentation that describes another version of the program.
 - **Rule:**
-  - **Where:** user documentation lives in `docs/` and `README.md`, in English. The README covers installation of the binary and the list of commands. `docs/functional/` covers the details of each command (running a dry-run instance next to production included), the settings, the rule model and expression functions, the known behaviors, and `docs/functional/example.yml`. `docs/dev/` covers the development setup, the Git workflow, the tests, the releases and the design study.
+  - **Where:** user documentation lives in `docs/` and `README.md`, in English. The README covers installation of the binary, the list of commands and the license. `docs/functional/` covers the details of each command (running a dry-run instance next to production included), the settings, the rule model and expression functions, the known behaviors, and `docs/functional/example.yml`. `docs/dev/` covers the development setup, the Git workflow, the tests, the releases and the design study.
   - **When:** a change to user-visible behavior updates that documentation in the same change.
 
 ### AD-17 — MQTT adapter contract
