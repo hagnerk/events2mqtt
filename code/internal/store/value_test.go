@@ -14,7 +14,7 @@ import (
 const valueRules = `inputs:
   temp: {topic: t/t, field: temperature, type: number}
 outputs:
-  boiler: {topic: t/boiler/set, default: OFF}
+  boiler: {topic: t/boiler/set, states: {ON: {state: ON}, OFF: {state: OFF}}, default: OFF}
   valve: {topic: t/valve/set, value: temp, field: external_temperature_input}
 `
 

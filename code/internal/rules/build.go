@@ -605,14 +605,15 @@ func (b *builder) buildOutputs(schema engine.Schema, derivedNames map[string]boo
 				ok = false
 			}
 		}
+		states, sok := b.buildStates(o, path)
+		def.States = states
+		ok = ok && sok
 		if b.required(o.head, path, o.def, "default") {
-			if o.def.v != "ON" && o.def.v != "OFF" {
-				b.errorf(o.file, o.def.line, path, "key \"default\": %q is not ON or OFF", o.def.v)
-				ok = false
-			}
+			ok = b.checkStateName(o, path, "default", o.def) && ok
 		} else {
 			ok = false
 		}
+		ok = b.checkHoldStates(o, path) && ok
 		var dok bool
 		def.MinOn, dok = b.duration(o.head, path, "min_on", o.minOn)
 		ok = ok && dok
@@ -639,10 +640,7 @@ func (b *builder) buildOutputs(schema engine.Schema, derivedNames map[string]boo
 				names[p.name.v] = true
 			}
 			if b.required(h, ppath, p.state, "state") {
-				if p.state.v != "ON" && p.state.v != "OFF" {
-					b.errorf(o.file, p.state.line, ppath, "key \"state\": %q is not ON or OFF", p.state.v)
-					pok = false
-				}
+				pok = b.checkStateName(o, ppath, "state", p.state) && pok
 			} else {
 				pok = false
 			}
@@ -660,6 +658,82 @@ func (b *builder) buildOutputs(schema engine.Schema, derivedNames map[string]boo
 	return out
 }
 
+// buildStates validates the states of a state output, in declaration order.
+func (b *builder) buildStates(o *rawOutput, path string) ([]engine.StateDef, bool) {
+	s := o.states
+	switch {
+	case !s.set:
+		b.errorf(o.file, o.line, path, "missing key \"states\"")
+		return nil, false
+	case !s.mapping:
+		return nil, false
+	}
+	ok := !s.bad
+	if len(s.items) < 2 {
+		b.errorf(o.file, s.line, path, "key \"states\" needs at least two states")
+		ok = false
+	}
+	var out []engine.StateDef
+	for _, st := range s.items {
+		name := st.name.v
+		msg := nameProblem(name)
+		if name == noState {
+			msg = fmt.Sprintf("invalid name %q: it is reserved for an output with no command yet", name)
+		}
+		if msg != "" {
+			b.errorf(o.file, st.name.line, path, "key \"states\": %s", msg)
+			ok = false
+		}
+		out = append(out, engine.StateDef{Name: name, Values: st.values, Payload: st.payload})
+	}
+	return out, ok
+}
+
+// stateNames lists the names written under states, valid or not.
+func stateNames(o *rawOutput) []string {
+	names := make([]string, len(o.states.items))
+	for i, st := range o.states.items {
+		names[i] = st.name.v
+	}
+	return names
+}
+
+// checkStateName checks that s names a declared state. It says nothing when
+// states is missing or is not a mapping: that is already reported.
+func (b *builder) checkStateName(o *rawOutput, path, key string, s scalar) bool {
+	names := stateNames(o)
+	if !o.states.mapping || slices.Contains(names, s.v) {
+		return true
+	}
+	b.errorf(o.file, s.line, path, "key %q: %q is not a declared state (%s)", key, s.v, strings.Join(names, ", "))
+	return false
+}
+
+// checkHoldStates refuses min_on and min_off unless the states are exactly ON
+// and OFF, the ones they are defined for.
+func (b *builder) checkHoldStates(o *rawOutput, path string) bool {
+	names := stateNames(o)
+	slices.Sort(names)
+	if !o.states.mapping || slices.Equal(names, []string{"OFF", "ON"}) {
+		return true
+	}
+	ok := true
+	for _, k := range []struct {
+		key string
+		s   scalar
+	}{{"min_on", o.minOn}, {"min_off", o.minOff}} {
+		if k.s.set {
+			b.errorf(o.file, k.s.line, path, "key %q is only allowed when the states are exactly ON and OFF", k.key)
+			ok = false
+		}
+	}
+	return ok
+}
+
+// noState is what explain and status show before the first command, so no
+// state may take this name.
+const noState = "none"
+
 // minRefresh is longer than a full retry cycle of a command, so that a refresh
 // does not restart the count before the final error is reached.
 const minRefresh = time.Minute
@@ -672,7 +746,7 @@ func (b *builder) buildValueOutput(o *rawOutput, path string, schema engine.Sche
 	for _, k := range []struct {
 		key string
 		s   scalar
-	}{{"default", o.def}, {"policies", o.policiesKey}, {"min_on", o.minOn}, {"min_off", o.minOff}, {"observed", o.observed}} {
+	}{{"states", scalar{line: o.states.line, set: o.states.set}}, {"default", o.def}, {"policies", o.policiesKey}, {"min_on", o.minOn}, {"min_off", o.minOff}, {"observed", o.observed}} {
 		if k.s.set {
 			b.errorf(o.file, k.s.line, path, "key %q is not allowed with \"value\"", k.key)
 			ok = false

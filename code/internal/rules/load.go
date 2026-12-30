@@ -5,10 +5,12 @@ package rules
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -174,6 +176,27 @@ type rawOutput struct {
 	policies              []rawPolicy
 	// policiesKey says whether, and where, the policies key is written.
 	policiesKey scalar
+	// states belongs to a state output.
+	states rawStates
+}
+
+// rawStates is the decoded states key of an output.
+type rawStates struct {
+	line int
+	set  bool
+	// mapping is true when the key holds a mapping, so that its names are
+	// known.
+	mapping bool
+	// bad is set when a state could not be decoded.
+	bad   bool
+	items []rawState
+}
+
+type rawState struct {
+	name scalar
+	// values holds each value of the payload: a string, a bool or a float64.
+	values  map[string]any
+	payload []byte
 }
 
 // builder accumulates the decoded items and the errors.
@@ -492,7 +515,7 @@ func (b *builder) decodeOutput(f int, it entry) {
 	path := fmt.Sprintf("output %q", it.key)
 	o := &rawOutput{head: head{name: it.key, file: f, line: it.k.Line}}
 	b.outputs = append(b.outputs, o)
-	m, ok, _ := b.mapping(f, it.v, path, []string{"topic", "default", "observed", "min_on", "min_off", "policies", "value", "field", "refresh"}, false)
+	m, ok, _ := b.mapping(f, it.v, path, []string{"topic", "states", "default", "observed", "min_on", "min_off", "policies", "value", "field", "refresh"}, false)
 	if !ok {
 		o.bad = true
 		return
@@ -500,6 +523,9 @@ func (b *builder) decodeOutput(f int, it entry) {
 	good := true
 	b.fields(f, m, path, &good, []string{"topic", "default", "observed", "min_on", "min_off", "value", "field", "refresh"},
 		[]*scalar{&o.topic, &o.def, &o.observed, &o.minOn, &o.minOff, &o.value, &o.field, &o.refresh})
+	if e := find(m, "states"); e != nil {
+		o.states = b.decodeStates(f, path, e)
+	}
 	if e := find(m, "policies"); e != nil {
 		o.policiesKey = scalar{line: e.k.Line, set: true}
 		if e.v.Kind != yaml.SequenceNode {
@@ -512,6 +538,87 @@ func (b *builder) decodeOutput(f int, it entry) {
 		}
 	}
 	o.bad = !good
+}
+
+// decodeStates reads the states of an output and encodes the payload of each
+// one. A problem marks the states bad, not the output, so that the rest of the
+// output is still checked.
+func (b *builder) decodeStates(f int, path string, e *entry) rawStates {
+	s := rawStates{line: e.k.Line, set: true}
+	states, ok, clean := b.mapping(f, e.v, path+`, key "states"`, nil, false)
+	if !ok {
+		s.bad = true
+		return s
+	}
+	s.mapping, s.bad = true, !clean
+	for _, st := range states {
+		spath := fmt.Sprintf(`%s, key "states", state %q`, path, st.key)
+		raw := rawState{name: scalar{v: st.key, line: st.k.Line, set: true}, values: map[string]any{}}
+		keys, ok, clean := b.mapping(f, st.v, spath, nil, false)
+		s.bad = s.bad || !ok || !clean
+		if ok && clean && len(keys) == 0 {
+			b.errorf(f, st.k.Line, spath, "a state needs at least one key")
+			s.bad = true
+		}
+		payload := map[string]any{}
+		for _, k := range keys {
+			sent, value, ok := payloadValue(k.v)
+			if !ok {
+				b.errorf(f, k.v.Line, spath, "key %q: a value must be a string, a boolean or a finite number", k.key)
+				s.bad = true
+				continue
+			}
+			payload[k.key], raw.values[k.key] = sent, value
+		}
+		// Marshal writes the keys of a map in alphabetical order.
+		data, err := json.Marshal(payload)
+		if err != nil {
+			b.errorf(f, st.k.Line, spath, "cannot encode the payload: %v", err)
+			s.bad = true
+		}
+		raw.payload = data
+		s.items = append(s.items, raw)
+	}
+	return s
+}
+
+// payloadValue reads one value of a payload from its YAML tag. sent is what is
+// encoded, which keeps every digit of an integer; value is what observed
+// compares with an input: a string, a bool or a float64.
+func payloadValue(n *yaml.Node) (sent, value any, ok bool) {
+	if n.Kind != yaml.ScalarNode {
+		return nil, nil, false
+	}
+	switch n.ShortTag() {
+	case "!!str":
+		return n.Value, n.Value, true
+	case "!!bool":
+		var v bool
+		if n.Decode(&v) != nil {
+			return nil, nil, false
+		}
+		return v, v, true
+	case "!!int":
+		var v any
+		if n.Decode(&v) != nil {
+			return nil, nil, false
+		}
+		switch i := v.(type) {
+		case int:
+			return i, float64(i), true
+		case int64:
+			return i, float64(i), true
+		case uint64:
+			return i, float64(i), true
+		}
+	case "!!float":
+		var v float64
+		if n.Decode(&v) != nil || math.IsNaN(v) || math.IsInf(v, 0) {
+			return nil, nil, false
+		}
+		return v, v, true
+	}
+	return nil, nil, false
 }
 
 func (b *builder) decodePolicy(f int, output string, index int, n *yaml.Node, good *bool) rawPolicy {

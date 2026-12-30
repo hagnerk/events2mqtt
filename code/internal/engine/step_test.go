@@ -25,6 +25,9 @@ derived:
 outputs:
   boiler:
     topic: t/boiler/set
+    states:
+      ON: {state: ON}
+      OFF: {state: OFF}
     default: OFF
     observed: relay
     policies:
@@ -243,11 +246,17 @@ const zoneConfig = `inputs:
 outputs:
   sun_lamp:
     topic: t/sun/set
+    states:
+      ON: {state: ON}
+      OFF: {state: OFF}
     default: OFF
     policies:
       - {name: dark, when: 'sun_below_horizon()', state: ON}
   clock_lamp:
     topic: t/clock/set
+    states:
+      ON: {state: ON}
+      OFF: {state: OFF}
     default: OFF
     policies:
       - {name: late, when: 'time_between("23:00", "06:00")', state: ON}
@@ -290,6 +299,9 @@ derived:
 outputs:
   lamp:
     topic: t/lamp/set
+    states:
+      ON: {state: ON}
+      OFF: {state: OFF}
     default: OFF
     policies:
       - {name: bad, when: temp + 1 > 3, state: ON}
@@ -341,6 +353,9 @@ latches:
 outputs:
   lamp:
     topic: t/lamp/set
+    states:
+      ON: {state: ON}
+      OFF: {state: OFF}
     default: OFF
     policies:
       - {name: lit, when: 'level in ["low", "high"]', state: ON}
@@ -636,6 +651,9 @@ latches:
 outputs:
   lamp:
     topic: t/lamp/set
+    states:
+      ON: {state: ON}
+      OFF: {state: OFF}
     default: OFF
     min_on: 5m
     min_off: 10m
@@ -644,6 +662,9 @@ outputs:
       - {name: wanted, when: want, state: ON}
   plain:
     topic: t/plain/set
+    states:
+      ON: {state: ON}
+      OFF: {state: OFF}
     default: OFF
     policies:
       - {name: wanted, when: want, state: ON}
@@ -765,6 +786,9 @@ func TestDeadlineFromTimeFunctionsInPolicies(t *testing.T) {
 outputs:
   lamp:
     topic: t/l/set
+    states:
+      ON: {state: ON}
+      OFF: {state: OFF}
     default: OFF
     policies:
       - {name: recent, when: 'since(pir, true) < duration("3m")', state: ON}
@@ -791,6 +815,9 @@ derived:
 outputs:
   lamp:
     topic: t/lamp/set
+    states:
+      ON: {state: ON}
+      OFF: {state: OFF}
     default: OFF
 `
 
@@ -813,7 +840,7 @@ func TestNonFiniteDerivedIsNotExported(t *testing.T) {
 derived:
   ratio: a / 0
 outputs:
-  lamp: {topic: t/lamp/set, default: OFF}
+  lamp: {topic: t/lamp/set, states: {ON: {state: ON}, OFF: {state: OFF}}, default: OFF}
 `, nil)
 	s, _ := engine.Step(c, fresh(t, c), t0, msg("t/a", `{"v":3}`))
 	if v, ok := engine.Export(s).Derived["ratio"]; ok {

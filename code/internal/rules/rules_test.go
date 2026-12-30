@@ -236,6 +236,9 @@ latches:
 outputs:
   o:
     topic: t
+    states:
+      ON: {state: ON}
+      OFF: {state: OFF}
     default: OFF
     policies:
       - name: p
@@ -247,7 +250,7 @@ outputs:
 		`f.yaml:1: top level: unknown key "scenarios"`,
 		`f.yaml:4: input "x": unknown key "tpe"`,
 		`f.yaml:12: latch "l": unknown key "foo"`,
-		`f.yaml:21: output "o", policy "p": unknown key "extra"`,
+		`f.yaml:24: output "o", policy "p": unknown key "extra"`,
 	)
 }
 
@@ -290,7 +293,7 @@ func TestDuplicateNames(t *testing.T) {
 	dir := t.TempDir()
 	write(t, dir, "a.yaml", base)
 	write(t, dir, "b.yaml", "derived:\n  temp: pir\n")
-	write(t, dir, "c.yaml", "outputs:\n  pir:\n    topic: t\n    default: OFF\n")
+	write(t, dir, "c.yaml", "outputs:\n  pir:\n    topic: t\n    states: {ON: {state: ON}, OFF: {state: OFF}}\n    default: OFF\n")
 	_, errs := loadPath(t, dir, dir, nil)
 	wantErrors(t, errs,
 		`b.yaml:2: derived "temp": duplicate name "temp": already defined as input at a.yaml:2`,
@@ -317,7 +320,7 @@ derived:
 latches:
   nil: {values: [a], initial: a}
 outputs:
-  all: {topic: t, default: OFF}
+  all: {topic: t, states: {ON: {state: ON}, OFF: {state: OFF}}, default: OFF}
 `, nil)
 	wantErrors(t, errs,
 		`f.yaml:2: input "any": invalid name "any": it is an expression function`,
@@ -377,13 +380,16 @@ func TestBadReferenceInPolicy(t *testing.T) {
 	_, errs := load(t, base+`outputs:
   boiler:
     topic: t
+    states:
+      ON: {state: ON}
+      OFF: {state: OFF}
     default: OFF
     policies:
       - name: p
         when: cutof_window
         state: ON
 `, nil)
-	wantErrors(t, errs, `f.yaml:11: output "boiler", policy "p": unknown name cutof_window (expression 1:1)`)
+	wantErrors(t, errs, `f.yaml:14: output "boiler", policy "p": unknown name cutof_window (expression 1:1)`)
 }
 
 func TestCycle(t *testing.T) {
@@ -410,6 +416,9 @@ func TestFailedDerivedSkipsDependentsSilently(t *testing.T) {
 outputs:
   o:
     topic: t
+    states:
+      ON: {state: ON}
+      OFF: {state: OFF}
     default: OFF
     policies:
       - name: p
@@ -436,6 +445,9 @@ latches:
 outputs:
   o:
     topic: t
+    states:
+      ON: {state: ON}
+      OFF: {state: OFF}
     default: OFF
     policies:
       - name: p
@@ -444,7 +456,7 @@ outputs:
 `, nil)
 	wantErrors(t, errs,
 		`f.yaml:6: derived "d": state_age is only available in latch transition conditions`,
-		`f.yaml:24: output "o", policy "p": state_age is only available in latch transition conditions`,
+		`f.yaml:27: output "o", policy "p": state_age is only available in latch transition conditions`,
 	)
 }
 
@@ -523,8 +535,8 @@ func TestOutputRules(t *testing.T) {
 	}{
 		{"no topic", "default: OFF", `missing key "topic"`},
 		{"no default", "topic: t", `missing key "default"`},
-		{"bad default", "topic: t\n    default: on", `key "default": "on" is not ON or OFF`},
-		{"bad state", "topic: t\n    default: OFF\n    policies:\n      - {name: p, when: pir, state: maybe}", `output "o", policy "p": key "state": "maybe" is not ON or OFF`},
+		{"bad default", "topic: t\n    default: on", `key "default": "on" is not a declared state (ON, OFF)`},
+		{"bad state", "topic: t\n    default: OFF\n    policies:\n      - {name: p, when: pir, state: maybe}", `output "o", policy "p": key "state": "maybe" is not a declared state (ON, OFF)`},
 		{"duplicate policy", "topic: t\n    default: OFF\n    policies:\n      - {name: p, when: pir, state: ON}\n      - {name: p, when: pir, state: OFF}", `duplicate policy name "p"`},
 		{"no policy name", "topic: t\n    default: OFF\n    policies:\n      - {when: pir, state: ON}", `output "o", policy 1: missing key "name"`},
 		{"when not bool", "topic: t\n    default: OFF\n    policies:\n      - {name: p, when: temp, state: ON}", `key "when" must be a bool expression, found number`},
@@ -537,7 +549,7 @@ func TestOutputRules(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, errs := load(t, base+"outputs:\n  o:\n    "+tt.body+"\n", nil)
+			_, errs := load(t, base+"outputs:\n  o:\n    states: {ON: {state: ON}, OFF: {state: OFF}}\n    "+tt.body+"\n", nil)
 			wantContains(t, errs, tt.want)
 		})
 	}
@@ -546,7 +558,7 @@ func TestOutputRules(t *testing.T) {
 func TestObservedAccepted(t *testing.T) {
 	_, errs := load(t, base+`  relay: {topic: r, field: state, type: string, values: [ON, OFF]}
 outputs:
-  o: {topic: t, default: OFF, observed: relay, min_on: 5m, min_off: 1m}
+  o: {topic: t, states: {ON: {state: ON}, OFF: {state: OFF}}, default: OFF, observed: relay, min_on: 5m, min_off: 1m}
 `, nil)
 	if errs != nil {
 		t.Fatal(errs)
@@ -612,7 +624,7 @@ func TestErrorFormat(t *testing.T) {
 func TestNeverPanicsOnOperatorMistakes(t *testing.T) {
 	for _, src := range []string{
 		"inputs: 5", "inputs:\n  x: null", "derived:\n  a: [1]", "derived:\n  a: ''", "derived:\n  a: '(('",
-		"outputs:\n  o: {topic: t, default: OFF, policies: [1]}", "outputs:\n  o: {topic: t, default: OFF, policies: {a: b}}",
+		"outputs:\n  o: {topic: t, states: {ON: {state: ON}, OFF: {state: OFF}}, default: OFF, policies: [1]}", "outputs:\n  o: {topic: t, states: {ON: {state: ON}, OFF: {state: OFF}}, default: OFF, policies: {a: b}}",
 		"latches:\n  l: {values: [a], initial: a, transitions: [[1]]}", "latches:\n  l: {values: [[a]], initial: a}",
 		"&a x: *a", "? [a]\n: b", "inputs:\n  x: &y {topic: a}\n  z: *y",
 	} {
@@ -637,6 +649,9 @@ latches:
 outputs:
   o:
     topic: t/4
+    states:
+      ON: {state: ON}
+      OFF: {state: OFF}
     default: OFF
     policies:
       - {name: p, when: hot, state: ON}
@@ -691,7 +706,7 @@ func loadIn(t *testing.T, zone string, content string) []string {
 }
 
 func dstConfig(bounds string) string {
-	return "derived:\n  night: time_between(" + bounds + ")\noutputs:\n  o:\n    topic: t/o/set\n    default: OFF\n    policies:\n      - {name: p, when: night, state: ON}\n"
+	return "derived:\n  night: time_between(" + bounds + ")\noutputs:\n  o:\n    topic: t/o/set\n    states: {ON: {state: ON}, OFF: {state: OFF}}\n    default: OFF\n    policies:\n      - {name: p, when: night, state: ON}\n"
 }
 
 func TestDSTBoundsRefused(t *testing.T) {

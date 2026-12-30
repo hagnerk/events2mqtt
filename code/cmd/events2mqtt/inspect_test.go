@@ -41,6 +41,9 @@ latches:
 outputs:
   lamp:
     topic: z/lamp/set
+    states:
+      ON: {state: ON}
+      OFF: {state: OFF}
     default: OFF
     min_on: 10m
     policies:

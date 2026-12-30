@@ -2,6 +2,7 @@ package engine
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -58,22 +59,36 @@ type LatchDef struct {
 	Transitions []TransitionDef
 }
 
+// StateDef is one state of a state output.
+type StateDef struct {
+	Name string
+	// Values holds each value of the payload by key: a string, a bool or a
+	// float64.
+	Values map[string]any
+	// Payload is the JSON object sent for this state, with its keys in
+	// alphabetical order. It is encoded once, at load.
+	Payload []byte
+}
+
 // PolicyDef is one output policy: when When is true the output takes State.
 type PolicyDef struct {
 	Name string
 	When *Expr
-	// State is "ON" or "OFF".
+	// State is the name of a state of the output.
 	State string
 }
 
-// OutputDef is a declared output: a state output, commanded ON or OFF by its
-// policies, or a value output, which publishes a number.
+// OutputDef is a declared output: a state output, commanded one of its states
+// by its policies, or a value output, which publishes a number.
 type OutputDef struct {
 	Name  string
 	Topic string
-	// Default is "ON" or "OFF".
+	// States are the states of a state output, in declaration order.
+	States []StateDef
+	// Default is the name of a state.
 	Default string
-	// MinOn and MinOff are 0 when unset.
+	// MinOn and MinOff are 0 when unset, and always unless the states are ON
+	// and OFF.
 	MinOn  time.Duration
 	MinOff time.Duration
 	// Observed names the input that reports the actuator's state, or is
@@ -81,14 +96,24 @@ type OutputDef struct {
 	Observed string
 	Policies []PolicyDef
 	// Value names the number input or derived state a value output publishes.
-	// It is empty for a state output; when it is set, Default, MinOn, MinOff,
-	// Observed and Policies are unset.
+	// It is empty for a state output; when it is set, States, Default, MinOn,
+	// MinOff, Observed and Policies are unset.
 	Value string
 	// Field is the JSON key of the payload of a value output.
 	Field string
 	// Refresh is how long after a publication a value output sends its value
 	// again; 0 when unset.
 	Refresh time.Duration
+}
+
+// state returns the state of the given name.
+func (o OutputDef) state(name string) (StateDef, bool) {
+	for _, s := range o.States {
+		if s.Name == name {
+			return s, true
+		}
+	}
+	return StateDef{}, false
 }
 
 // Compiled is the immutable rule model produced by rules.Load (AD-6). Its
@@ -182,6 +207,12 @@ func cloneOutputs(in []OutputDef) []OutputDef {
 	out := slices.Clone(in)
 	for i := range out {
 		out[i].Policies = slices.Clone(out[i].Policies)
+		out[i].States = slices.Clone(out[i].States)
+		for j := range out[i].States {
+			s := &out[i].States[j]
+			s.Values = maps.Clone(s.Values)
+			s.Payload = slices.Clone(s.Payload)
+		}
 	}
 	return out
 }

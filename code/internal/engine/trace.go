@@ -24,8 +24,8 @@ type Trace struct {
 	Output string
 	// Value names the source of a value output; empty for a state output.
 	Value string
-	// Desired is "ON" or "OFF"; for a value output its number, or "nil" when
-	// there is none.
+	// Desired is the name of a state; for a value output its number, or "nil"
+	// when there is none.
 	Desired string
 	// Current is the commanded state (or number) at the start of the Step, or
 	// "none".

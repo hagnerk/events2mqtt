@@ -87,7 +87,10 @@ An output is of one of two kinds. A *state output* is commanded `ON` or `OFF` by
 outputs:
   boiler:
     topic: zigbee2mqtt/boiler_relay/set
-    default: OFF               # ON or OFF
+    states:                    # required, see below
+      ON: {state: ON}
+      OFF: {state: OFF}
+    default: OFF               # a state name
     min_on: 5m                 # optional, greater than 0
     min_off: 5m
     observed: boiler_relay_state   # optional, a string input whose values include ON and OFF

@@ -46,6 +46,9 @@ latches:
 outputs:
   boiler:
     topic: t/boiler/set
+    states:
+      ON: {state: ON}
+      OFF: {state: OFF}
     default: OFF
     min_on: 5m
     policies:
@@ -54,6 +57,9 @@ outputs:
         state: ON
   light:
     topic: t/light/set
+    states:
+      ON: {state: ON}
+      OFF: {state: OFF}
     default: OFF
     policies:
       - name: switch
@@ -892,4 +898,41 @@ outputs:
 		!strings.Contains(changes[0], `22.4 (current: none)\n  value: temp`) {
 		t.Errorf("change lines = %q", changes)
 	}
+}
+
+// A retry sends the payload of the named state again.
+func TestRetryOfANamedState(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "rules.yaml")
+	if err := os.WriteFile(path, []byte(`
+inputs:
+  mode: {topic: t/mode, field: mode, type: string}
+outputs:
+  lamp:
+    topic: t/lamp/set
+    default: dim
+    states:
+      dim: {state: ON, brightness: 20}
+      high: {state: ON, brightness: 254}
+      dark: {state: OFF}
+    policies:
+      - {name: bright, when: mode == "read", state: high}
+      - {name: night, when: mode == "sleep", state: dark}
+`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c, err := rules.Load(path, time.UTC, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := run(t, options{compiled: c})
+	h.expect(pub{"t/lamp/set", `{"brightness":20,"state":"ON"}`})
+	h.nextDone()(nil)
+	h.client.deliver("t/mode", `{"mode":"read"}`, false)
+	high := pub{"t/lamp/set", `{"brightness":254,"state":"ON"}`}
+	h.expect(high)
+	h.nextDone()(errors.New("timeout"))
+	h.waitDeadline(2 * time.Second)
+	h.clock.Advance(2 * time.Second)
+	h.expect(high)
+	h.nextDone()(nil)
 }

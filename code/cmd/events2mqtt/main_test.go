@@ -242,6 +242,9 @@ derived:
 outputs:
   heater:
     topic: t/2/set
+    states:
+      ON: {state: ON}
+      OFF: {state: OFF}
     default: OFF
     policies:
       - name: cold

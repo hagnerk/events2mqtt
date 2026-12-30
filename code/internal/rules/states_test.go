@@ -1,0 +1,111 @@
+package rules
+
+import (
+	"reflect"
+	"testing"
+)
+
+const statesHead = `inputs:
+  pir: {topic: t/p, field: occ, type: bool}
+outputs:
+`
+
+const twoStates = "states: {a: {k: x}, b: {k: y}}"
+
+func TestStatesAccepted(t *testing.T) {
+	c, errs := load(t, statesHead+`  o:
+    topic: t
+    default: local
+    states:
+      local: {z: local_temperature, a: ON, n: 3, f: 2.5, b: true, big: 9007199254740993, s: "7", h: "<&>"}
+      remote: {state: ON}
+      third: {state: off}
+    policies:
+      - {name: p, when: pir, state: third}
+`, nil)
+	wantErrors(t, errs)
+	if c == nil {
+		return
+	}
+	o := c.Outputs()[0]
+	if len(o.States) != 3 || o.States[0].Name != "local" || o.States[1].Name != "remote" || o.States[2].Name != "third" {
+		t.Fatalf("states = %+v", o.States)
+	}
+	for i, want := range []string{
+		`{"a":"ON","b":true,"big":9007199254740993,"f":2.5,"h":"\u003c\u0026\u003e","n":3,"s":"7","z":"local_temperature"}`,
+		`{"state":"ON"}`,
+		`{"state":"off"}`,
+	} {
+		if got := string(o.States[i].Payload); got != want {
+			t.Errorf("payload %d = %s, want %s", i, got, want)
+		}
+	}
+	values := map[string]any{"z": "local_temperature", "a": "ON", "n": 3.0, "f": 2.5, "b": true, "big": 9007199254740992.0, "s": "7", "h": "<&>"}
+	if !reflect.DeepEqual(o.States[0].Values, values) {
+		t.Errorf("values = %#v", o.States[0].Values)
+	}
+
+	o.States[0].Values["n"] = 4.0
+	o.States[0].Payload[0] = 'x'
+	o.States[0].Name = "x"
+	if s := c.Outputs()[0].States[0]; s.Name != "local" || s.Values["n"] != 3.0 || s.Payload[0] != '{' {
+		t.Error("an accessor exposed the internal states")
+	}
+}
+
+func TestStatesRefusals(t *testing.T) {
+	const p = `f.yaml:4: output "o": `
+	const s = `f.yaml:4: output "o", key "states"`
+	value := func(key string) string {
+		return s + `, state "a": key "` + key + `": a value must be a string, a boolean or a finite number`
+	}
+	for _, tc := range []struct{ name, keys, want string }{
+		{"missing", "default: ON", p + `missing key "states"`},
+		{"not a mapping", "default: a, states: [a, b]", s + `: expected a mapping, found a sequence`},
+		{"null", "default: a, states: ", s + `: expected a mapping, found a scalar`},
+		{"one state", "default: a, states: {a: {k: x}}", p + `key "states" needs at least two states`},
+		{"state not a mapping", "default: a, states: {a: x, b: {k: y}}", s + `, state "a": expected a mapping, found a scalar`},
+		{"empty state", "default: a, states: {a: {}, b: {k: y}}", s + `, state "a": a state needs at least one key`},
+		{"bad name", "default: b, states: {a-1: {k: x}, b: {k: y}}", p + `key "states": invalid name "a-1": it must match [A-Za-z_][A-Za-z0-9_]*`},
+		{"keyword name", "default: b, states: {in: {k: x}, b: {k: y}}", p + `key "states": invalid name "in": it is an expression keyword`},
+		{"none", "default: b, states: {none: {k: x}, b: {k: y}}", p + `key "states": invalid name "none": it is reserved for an output with no command yet`},
+		{"duplicate state", "default: a, states: {a: {k: x}, a: {k: y}, b: {k: z}}", s + `: duplicate key "a" (first at line 4)`},
+		{"duplicate payload key", "default: a, states: {a: {k: x, k: y}, b: {k: z}}", s + `, state "a": duplicate key "k" (first at line 4)`},
+		{"null value", "default: a, states: {a: {k: null}, b: {k: y}}", value("k")},
+		{"list value", "default: a, states: {a: {k: [1]}, b: {k: y}}", value("k")},
+		{"nested value", "default: a, states: {a: {k: {l: 1}}, b: {k: y}}", value("k")},
+		{"infinite value", "default: a, states: {a: {k: .inf}, b: {k: y}}", value("k")},
+		{"not a number", "default: a, states: {a: {k: .nan}, b: {k: y}}", value("k")},
+		{"date value", "default: a, states: {a: {k: 2026-01-01}, b: {k: y}}", value("k")},
+		{"unknown default", "default: c, " + twoStates, p + `key "default": "c" is not a declared state (a, b)`},
+		{"unknown policy state", "default: a, " + twoStates + ", policies: [{name: p, when: pir, state: c}]", `f.yaml:4: output "o", policy "p": key "state": "c" is not a declared state (a, b)`},
+		{"min_on", "default: a, min_on: 5m, " + twoStates, p + `key "min_on" is only allowed when the states are exactly ON and OFF`},
+		{"min_off with a third state", "default: ON, min_off: 5m, states: {ON: {k: x}, OFF: {k: y}, AUTO: {k: z}}", p + `key "min_off" is only allowed when the states are exactly ON and OFF`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, errs := load(t, statesHead+"  o: {topic: t, "+tc.keys+"}\n", nil)
+			wantErrors(t, errs, tc.want)
+		})
+	}
+}
+
+func TestStatesErrorsAllReported(t *testing.T) {
+	_, errs := load(t, statesHead+`  o:
+    topic: t
+    default: c
+    min_on: 5m
+    states:
+      a: {k: null}
+      b: {}
+    policies:
+      - {name: p, when: nope, state: d}
+`, nil)
+	wantErrors(t, errs,
+		`f.yaml:6: output "o": key "default": "c" is not a declared state (a, b)`,
+		`f.yaml:7: output "o": key "min_on" is only allowed when the states are exactly ON and OFF`,
+		`f.yaml:9: output "o", key "states", state "a": key "k": a value must be a string, a boolean or a finite number`,
+		`f.yaml:10: output "o", key "states", state "b": a state needs at least one key`,
+		`f.yaml:12: output "o", policy "p": key "state": "d" is not a declared state (a, b)`,
+		`f.yaml:12: output "o", policy "p": unknown name nope (expression 1:1)`,
+	)
+}

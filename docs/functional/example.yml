@@ -171,6 +171,9 @@ outputs:
   boiler:
     topic: zigbee2mqtt/boiler_relay/set
     observed: boiler_relay_state      # a differing report re-sends the last command
+    states:
+      ON: {state: ON}
+      OFF: {state: OFF}
     default: OFF
     min_on: 5m                        # protection against short cycling
     min_off: 5m
@@ -190,6 +193,9 @@ outputs:
 
   kitchen_lamp_1:
     topic: zigbee2mqtt/kitchen_lamp_1/set
+    states:
+      ON: {state: ON}
+      OFF: {state: OFF}
     default: OFF
     policies:
       - name: switch-a
@@ -198,6 +204,9 @@ outputs:
 
   kitchen_lamp_2:
     topic: zigbee2mqtt/kitchen_lamp_2/set
+    states:
+      ON: {state: ON}
+      OFF: {state: OFF}
     default: OFF
     policies:
       - name: switch-a
@@ -206,6 +215,9 @@ outputs:
 
   kitchen_lamp_3:
     topic: zigbee2mqtt/kitchen_lamp_3/set
+    states:
+      ON: {state: ON}
+      OFF: {state: OFF}
     default: OFF
     policies:
       - name: switch-b
@@ -217,6 +229,9 @@ outputs:
 
   kitchen_lamp_4:
     topic: zigbee2mqtt/kitchen_lamp_4/set
+    states:
+      ON: {state: ON}
+      OFF: {state: OFF}
     default: OFF
     policies:
       - name: switch-b

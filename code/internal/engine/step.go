@@ -41,10 +41,10 @@ func (Inspect) trigger()   {}
 type Publication struct {
 	Output string
 	Topic  string
-	// State is "ON" or "OFF", or the number sent by a value output.
+	// State is the name of the state, or the number sent by a value output.
 	State string
-	// Payload is exactly {"state":"ON"} or {"state":"OFF"}; for a value output
-	// it is a JSON object with the single key of the output's field.
+	// Payload is the JSON object of the state; for a value output it has the
+	// single key of the output's field.
 	Payload []byte
 	// Reason is "changed", "observed", "reconnect" or "refresh".
 	Reason string
@@ -298,11 +298,14 @@ func Step(c *Compiled, state State, now time.Time, trigger Trigger) (State, Resu
 			next.changedAt = now
 		}
 		work.outputs[o.Name] = next
+		// next.commanded is declared: rules checks default and the policies,
+		// and Restore drops any other saved state.
+		st, _ := o.state(next.commanded)
 		res.Publications = append(res.Publications, Publication{
 			Output:  o.Name,
 			Topic:   o.Topic,
 			State:   next.commanded,
-			Payload: []byte(`{"state":"` + next.commanded + `"}`),
+			Payload: slices.Clone(st.Payload),
 			Reason:  reason,
 		})
 	}
