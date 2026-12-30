@@ -264,7 +264,7 @@ flowchart TD
 ### AD-15 — Delivery and release [ADOPTED]
 
 - **Binds:** delivery, CI
-- **Prevents:** a build that differs from the released binary, and a release published past failing gates.
+- **Prevents:** a build that differs from the released binary, a release published past failing gates or with a known reachable vulnerability, and a published release that becomes vulnerable without anyone knowing.
 - **Rule:**
   - **Binary:** delivery is a statically linked binary (`CGO_ENABLED=0`, `-ldflags "-s -w -X main.Version=…"`), installed by dropping it into a Proxmox Alpine LXC. No Docker image is shipped, and `go install` is unsupported, since the module lives in `code/`.
   - **Workflow:** a tag-triggered GitHub Actions workflow, modelled on mqtt2bdd, runs the following gates, any failure blocking the release:
@@ -275,7 +275,11 @@ flowchart TD
     
     The gates live in their own workflow (`gates.yml`), which also runs on every pull request.
     
+    A tag also has its source checked for known vulnerabilities, in a job of the release workflow that the publication needs. This check is not a gate: pull requests are not checked, so that an advisory never blocks an unrelated change.
+    
     The release workflow then publishes `linux_amd64`, `linux_arm64`, `linux_armv7` and `darwin_arm64` archives with `checksums.txt`. Each archive holds the binary, `README.md`, `LICENSE` (MIT, from version 2.0.0 on) and a `THIRD_PARTY_LICENSES` file generated from the modules linked into that binary, which is not committed. A tag with a pre-release suffix (`vX.Y.Z-<suffix>`) is published as a GitHub pre-release. The notes of a full release start with a sentence saying that only the latest minor version is supported, with a link to `SECURITY.md` on `master`.
+  - **Vulnerability scan:** `code/build/scan-vulnerabilities.sh` runs a pinned version of `govulncheck` on the source of the program, for the four released platforms, with the Go version of the build. It reports the vulnerabilities that the code can reach, and tells them apart from a failure of the scan, which is never taken for a clean result. It knows nothing about GitHub; the scripts that manage the issues are separate.
+  - **Daily scan:** `vulncheck.yml` runs every day, and on demand, on the latest full release, with the Go version read from its published binaries. It reports in one issue per minor version, labelled `01-to_plan`: it rewrites only its own section of it and counts only the issues opened by the workflow. A manual run on a branch opens no issue. When the last commit on `master` is older than 45 days, it opens a reminder issue, since GitHub disables the schedule after 60 days without activity.
 
 ### AD-16 — User documentation ships with the behavior
 
@@ -342,9 +346,10 @@ events2mqtt/
     functional/             # commands, settings, rule model, functions, known behaviors, example.yml
     dev/                    # setup, Git workflow, tests, releases, design study
   infra/dev/                # developer stack
-  .github/workflows/        # gates.yml, release.yml
+  .github/workflows/        # gates.yml, release.yml, vulncheck.yml
   code/
     go.mod                  # module github.com/hagnerk/events2mqtt/code
+    build/                  # license notices, vulnerability scan and its reports
     cmd/events2mqtt/        # main.go: CLI dispatch and wiring only
     internal/
       config/               # EVENTS2MQTT_* settings
