@@ -12,7 +12,7 @@ The [README](../../README.md) lists the commands. This page describes what each 
 
 The broker credentials travel in plaintext: v1 has no TLS, so keep the broker on a trusted network.
 
-From then on the service reacts to three things: a message on a subscribed topic, a deadline (the next instant at which a time function, a `min_on`/`min_off` hold or a latch `reset_after` changes the outcome) and a reconnection. Every command is `{"state":"ON"}` or `{"state":"OFF"}`, sent at QoS 1 without the retain flag. A command is sent only when the decision changes, when the `observed` input reports another state, or on reconnection. Retained messages update the inputs but never fire a latch event. The log shows the trace of every output whose commanded state changed, in the format of `explain`, and the effective time zone at startup.
+From then on the service reacts to three things: a message on a subscribed topic, a deadline (the next instant at which a time function, a `min_on`/`min_off` hold, a latch `reset_after` or the `refresh` of a value output changes the outcome) and a reconnection. A command is `{"state":"ON"}` or `{"state":"OFF"}` for a state output, and the number under the output's `field` for a [value output](configuration.md#value-outputs); it is sent at QoS 1 without the retain flag. A command is sent only when the decision or the value changes, when the `observed` input reports another state, on reconnection, or when a `refresh` is due. Retained messages update the inputs but never fire a latch event. The log shows the trace of every output whose commanded state or number changed, in the format of `explain`, and the effective time zone at startup.
 
 **Reconnection.** If the broker connection drops, the service reconnects by itself, subscribes again and publishes every output once, exactly as at startup. Inputs keep their values during the outage. Commands decided during the outage are dropped, not queued, so that a stale command never reaches a device; the publication on reconnection brings the devices back in line. A command whose publish fails while the connection is up, or that the broker does not acknowledge, is sent again with a growing delay: 2, 4, 8 and 16 seconds after each failure, so 5 attempts in all. After the fifth failure the service logs one error that names the output and its topic, and sends nothing more until the next decision change, a differing `observed` report or the next reconnection, each of which starts a new cycle. A retry never evaluates the rules, never writes the state file, never happens in dry-run, and is dropped if the connection is down. A broker that stays connected but stops reading while a command is being sent, for more than 2 seconds, has its connection dropped, and the usual reconnection follows. Commands queued or sent but not yet acknowledged when the connection drops are dropped and never sent on the next connection: the service reconnects with a fresh MQTT client, and the publication on reconnection brings the devices back in line. After a failed attempt, or a connection that dropped within 3 seconds of completing its subscription or never completed its subscription, the attempts wait 2 seconds, doubling up to 10 minutes; the delay resets after a connection that stayed up for 3 seconds, and the next attempt is then made at once. A resubscription that gets no answer within 10 seconds is retried the same way, but a subscription the broker refuses still stops the service, also after a reconnection. The 2-second write timeout also bounds each hand-off to the connection: a hand-off that times out while the connection is up is a failed attempt and is retried, and a subscription hand-off that fails after 2 seconds is fatal on the first connection.
 
@@ -66,6 +66,7 @@ derived states
 
 outputs
   boiler = ON (changed 2026-10-18T11:59:00+02:00)
+  trv_living_room_temp = 22.4 (changed 2026-10-18T11:45:00+02:00)
 ```
 
 `nil` is an input that never reported. An output that was never commanded shows `none (never commanded)`.
@@ -79,6 +80,13 @@ boiler = OFF (current: OFF)
   [1] frost-protection  frost_risk          -> FALSE
   [2] night-cutoff      cutoff_window       -> TRUE   <- decides
   [3] empty-home        not home_presence   -> FALSE  (ignored)
+```
+
+A value output has no policy: its trace gives its number and where it comes from. The number is `nil` when there is none, and `current` is `none` before the first publication:
+
+```
+trv_living_room_temp = 22.4 (current: 22.3)
+  value: living_room_temp
 ```
 
 An unknown output exits with `1` and lists the declared ones.
