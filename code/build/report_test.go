@@ -162,8 +162,55 @@ func TestNewFinding(t *testing.T) {
 		t.Errorf("description = %q, want %q", got, want)
 	}
 	comment := g.file("written-comment")
-	if !strings.Contains(comment, "- GO-2026-0002\n") || strings.Contains(comment, "GO-2026-0001") {
+	if !strings.Contains(comment, "- GO-2026-0002\n") || strings.Contains(comment, "GO-2026-0001") ||
+		!strings.Contains(comment, "approved again") {
 		t.Errorf("comment = %q", comment)
+	}
+}
+
+func TestFixedVersionPublished(t *testing.T) {
+	section := sectionFor(t, "v2.0.0", "GO-2026-0001")
+	old := strings.Replace(section, "| go1.27.5 |", "| N/A |", 1)
+	g := newGh(t, issue{5, "open", bot, old + "\nPlan.\n"})
+	out, status := g.report("v2.0.0", []string{"GO-2026-0001"})
+	if status != 0 || g.file("writes") != "comment\nedit\n" {
+		t.Fatalf("status = %d, writes = %q: %s", status, g.file("writes"), out)
+	}
+	if got, want := g.file("written-edit"), section+"\nPlan.\n"; got != want {
+		t.Errorf("description = %q, want %q", got, want)
+	}
+	if comment := g.file("written-comment"); !strings.Contains(comment, "was updated") ||
+		strings.Contains(comment, "approved again") {
+		t.Errorf("comment = %q", comment)
+	}
+}
+
+func TestOtherTitlesIgnored(t *testing.T) {
+	g := newGh(t)
+	write(t, filepath.Join(g.dir, "list"),
+		"5\topen\t"+bot+"\tCommit on master to keep the daily vulnerability scan running\n"+
+			"6\topen\t"+bot+"\tUpdate 1.0.x to fix known vulnerabilities\n", 0o644)
+	for _, number := range []string{"5", "6"} {
+		write(t, filepath.Join(g.dir, "body-"+number), "Text.\n", 0o644)
+	}
+	out, status := g.report("v2.0.0", []string{"GO-2026-0001"})
+	if status != 0 || g.file("writes") != "create\n" {
+		t.Errorf("status = %d, writes = %q: %s", status, g.file("writes"), out)
+	}
+}
+
+func TestHighestOpenIssueUpdated(t *testing.T) {
+	body := sectionFor(t, "v2.0.0", "GO-2026-0001")
+	// The highest number is neither the first nor the last of the list.
+	g := newGh(t, issue{5, "open", bot, body}, issue{12, "open", bot, body}, issue{7, "open", bot, body})
+	out, status := g.report("v2.0.0", []string{"GO-2026-0001", "GO-2026-0002"})
+	if status != 0 || g.file("writes") != "comment\nedit\n" {
+		t.Fatalf("status = %d, writes = %q: %s", status, g.file("writes"), out)
+	}
+	for _, command := range []string{"comment", "edit"} {
+		if got := g.file("args-" + command); got != "12\n" {
+			t.Errorf("args of %s = %q, want 12", command, got)
+		}
 	}
 }
 

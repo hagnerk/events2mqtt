@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       ref:
-        description: Branch, tag or commit to scan without opening any issue. Empty to scan the latest release.
+        description: Branch, tag or full commit hash to scan without opening any issue; it must contain .github/workflows/gates.yml. Empty to scan the latest release.
         required: false
         type: string
 
@@ -21,10 +21,6 @@ permissions:
 concurrency:
   group: vulncheck-${{ inputs.ref }}
 
-env:
-  GH_TOKEN: ${{ github.token }}
-  GH_REPO: ${{ github.repository }}
-
 jobs:
   scan:
     name: scan
@@ -33,10 +29,16 @@ jobs:
       # The scripts come from this checkout, the code to scan from the next one:
       # the latest release may be older than the scripts.
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
+      # Only the steps that call gh get the token: the scan runs downloaded code.
       - name: Find the latest full release
         id: release
         if: ${{ !inputs.ref }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           set -eu
           tag=$(gh release view --json tagName --jq .tagName)
@@ -46,6 +48,7 @@ jobs:
         with:
           ref: ${{ inputs.ref || format('refs/tags/{0}', steps.release.outputs.tag) }}
           path: target
+          persist-credentials: false
 
       - uses: actions/setup-go@v5
         with:
@@ -55,6 +58,8 @@ jobs:
       - name: Read the Go version of the published binaries
         if: ${{ !inputs.ref }}
         env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           TAG: ${{ steps.release.outputs.tag }}
         run: |
           set -eu
@@ -78,13 +83,14 @@ jobs:
           echo "GO_VERSION=$version" >>"$GITHUB_ENV"
 
       - name: Scan
+        id: scan
         env:
           REF: ${{ inputs.ref }}
           TAG: ${{ steps.release.outputs.tag }}
         run: |
           set -eu
           echo "Scanned: ${REF:-release $TAG}"
-          findings=$(mktemp)
+          findings=$RUNNER_TEMP/findings
           status=0
           sh code/build/scan-vulnerabilities.sh target/code >"$findings" || status=$?
           cat "$findings"
@@ -95,10 +101,19 @@ jobs:
               echo "Vulnerabilities found in $REF."
               exit 1
             fi
-            sh code/build/report-vulnerabilities.sh "$TAG" "$findings"
+            echo "findings=$findings" >>"$GITHUB_OUTPUT"
             ;;
           *) exit 1 ;;
           esac
+
+      - name: Report the vulnerabilities
+        if: ${{ !inputs.ref && steps.scan.outputs.findings }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ steps.release.outputs.tag }}
+          FINDINGS: ${{ steps.scan.outputs.findings }}
+        run: sh code/build/report-vulnerabilities.sh "$TAG" "$FINDINGS"
 
   reminder:
     name: reminder
@@ -108,8 +123,12 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: master
+          persist-credentials: false
 
       - name: Check the age of the last commit on master
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           set -eu
           commit=$(git log -1 --format=%H)

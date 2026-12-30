@@ -76,6 +76,7 @@ install*)
 #!/bin/sh
 platform=$GOOS-$GOARCH$GOARM
 echo "$platform $CGO_ENABLED $GOTOOLCHAIN $*" >>"$FAKE/calls"
+pwd -P >>"$FAKE/dirs"
 [ -f "$FAKE/$platform" ] || platform=common
 cat "$FAKE/$platform"
 exit "$(cat "$FAKE/$platform.status")"
@@ -142,6 +143,54 @@ func scan(t *testing.T, reports map[string]report, env ...string) (stdout, stder
 	return stdout, stderr, string(data), exitStatus(t, err)
 }
 
+func TestScanModuleDirectory(t *testing.T) {
+	content := read(t, scanScript)
+	root, fake, other := t.TempDir(), t.TempDir(), t.TempDir()
+	script := filepath.Join(root, "code", "build", scanScript)
+	write(t, script, content, 0o755)
+	write(t, filepath.Join(fake, "go"), fakeGo, 0o755)
+	write(t, filepath.Join(fake, "common"), "", 0o644)
+	write(t, filepath.Join(fake, "common.status"), "0", 0o644)
+	for dir, version := range map[string]string{root: "1.27.2", other: "1.27.9"} {
+		write(t, filepath.Join(dir, ".github", "workflows", "gates.yml"),
+			"env:\n  GO_VERSION: \""+version+"\"\n", 0o644)
+	}
+	if err := os.MkdirAll(filepath.Join(other, "code"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name, module, version string
+		args                  []string
+	}{
+		{"default", filepath.Join(root, "code"), "go1.27.2", nil},
+		{"given", filepath.Join(other, "code"), "go1.27.9", []string{filepath.Join(other, "code")}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			for _, name := range []string{"calls", "dirs"} {
+				write(t, filepath.Join(fake, name), "", 0o644)
+			}
+			cmd := exec.Command("sh", append([]string{script}, test.args...)...)
+			cmd.Env = append(os.Environ(),
+				"PATH="+fake+string(os.PathListSeparator)+os.Getenv("PATH"),
+				"FAKE="+fake, "FAKE_GOVERSION=", "GO_VERSION=")
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("%v: %s", err, out)
+			}
+			module, err := filepath.EvalSymlinks(test.module)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got, want := read(t, filepath.Join(fake, "dirs")), strings.Repeat(module+"\n", 4); got != want {
+				t.Errorf("directories = %q, want %q", got, want)
+			}
+			if calls := read(t, filepath.Join(fake, "calls")); !strings.Contains(calls, test.version+"+auto") {
+				t.Errorf("calls lack %s: %s", test.version, calls)
+			}
+		})
+	}
+}
+
 func TestScanClean(t *testing.T) {
 	stdout, stderr, calls, status := scan(t, map[string]report{"common": {"No vulnerabilities found.\n", "0"}})
 	if status != 0 || stdout != "" {
@@ -202,6 +251,14 @@ func TestScanFailures(t *testing.T) {
 			name: "vulnerability that cannot be read",
 			reports: map[string]report{"common": {
 				vulnerableReport + "=== Symbol Results ===\n\nVulnerability #9: GO-2026-0009\n  Unknown layout\n", "3",
+			}},
+			stderr: "the scan failed for:",
+		},
+		{
+			name: "traced entry without a fixed version next to a readable one",
+			reports: map[string]report{"common": {
+				vulnerableReport + "=== Symbol Results ===\n\nVulnerability #1: GO-2026-0001\n" +
+					"  Module: example.com/dep\n    Found in: example.com/dep@v1.0.0\n    Example traces found:\n", "3",
 			}},
 			stderr: "the scan failed for:",
 		},

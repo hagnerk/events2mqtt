@@ -6,8 +6,8 @@
 #
 #   - No open issue: one is created, with the vulnerabilities that no closed
 #     issue lists for this release.
-#   - Open issue: when a vulnerability or the release is new to it, its section
-#     is rewritten and a comment is added. The rest of its description is kept.
+#   - Open issue: when its section no longer matches the findings, it is
+#     rewritten and a comment is added. The rest of its description is kept.
 #
 # It needs gh, with GH_TOKEN, and GH_REPO outside of a clone of the repository.
 # With DRY_RUN=1, the issues are read but nothing is written: the script prints
@@ -33,14 +33,15 @@ locate() {
 	' "$1"
 }
 
-# listed BODY prints the IDs that the section lists, if it is about the release.
+# listed BODY [any] prints the IDs that the section lists, if it is about the
+# release, or whatever it is about with "any".
 listed() {
 	position=$(locate "$1")
 	[ -n "$position" ] || return 0
 	read -r first last about <<POSITION
 $position
 POSITION
-	[ "$about" = "$release" ] || return 0
+	[ "${2:-}" = any ] || [ "$about" = "$release" ] || return 0
 	sed -n "$first,${last}p" "$1" | awk -F '[][]' '/^\| \[/ { print $2 }'
 }
 
@@ -132,33 +133,48 @@ if [ -n "$position" ]; then
 $position
 POSITION
 fi
-listed "$tmp/body" >"$tmp/listed"
-awk 'FILENAME == ARGV[1] { listed[$1] = 1; next } !($1 in listed)' "$tmp/listed" "$tmp/ids" >"$tmp/added"
-if [ ! -s "$tmp/added" ]; then
-	echo "report-vulnerabilities: $release: the issue $open is up to date"
-	exit 0
+section "$tmp/ids" >"$tmp/section"
+if [ -n "$position" ]; then
+	awk -v first="$first" -v last="$last" 'NR >= first && NR <= last' "$tmp/body" >"$tmp/current"
+	if cmp -s "$tmp/current" "$tmp/section"; then
+		echo "report-vulnerabilities: $release: the issue $open is up to date"
+		exit 0
+	fi
 fi
+# New to the issue, whatever release its section is about.
+listed "$tmp/body" any >"$tmp/listed"
+awk 'FILENAME == ARGV[1] { listed[$1] = 1; next } !($1 in listed)' "$tmp/listed" "$tmp/ids" >"$tmp/added"
 
 {
 	if [ -n "$position" ]; then
 		awk -v first="$first" 'NR < first' "$tmp/body"
-		section "$tmp/ids"
+		cat "$tmp/section"
 		awk -v last="$last" 'NR > last' "$tmp/body"
 	else
 		# The section was removed by hand: add it after the text.
 		cat "$tmp/body"
 		printf '\n'
-		section "$tmp/ids"
+		cat "$tmp/section"
 	fi
 } >"$tmp/new"
 
+plan='The plan has to cover them, and to be approved again if it already was.'
 {
 	if [ -n "$about" ] && [ "$about" != "$release" ]; then
 		printf 'The release `%s` is still affected. The list above is now about it:\n\n' "$release"
-	else
+		sed 's/^/- /' "$tmp/ids"
+		if [ -s "$tmp/added" ]; then
+			printf '\nNew in this list:\n\n'
+			sed 's/^/- /' "$tmp/added"
+			printf '\n%s\n' "$plan"
+		fi
+	elif [ -s "$tmp/added" ]; then
 		printf 'New vulnerabilities in `%s`:\n\n' "$release"
+		sed 's/^/- /' "$tmp/added"
+		printf '\n%s\n' "$plan"
+	else
+		printf 'The list of vulnerabilities of `%s` above was updated.\n' "$release"
 	fi
-	sed 's/^/- /' "$tmp/added"
 } >"$tmp/comment"
 
 # The comment comes first: if the edit then fails, the next run does both again,

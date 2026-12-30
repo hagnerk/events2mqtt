@@ -25,14 +25,18 @@ fail() {
 }
 
 # findings REPORT prints the reachable vulnerabilities of a text report: the
-# entries of the symbol results that come with example traces. It fails when a
-# vulnerability of these results cannot be read.
+# entries of the symbol results that come with example traces. It fails when one
+# of these entries, or a vulnerability of these results, cannot be read.
 findings() {
 	awk '
 		function flush() {
-			if (traced && id != "" && pkg != "" && fixed != "") {
-				print id "\t" pkg "\t" fixed
-				read[id] = 1
+			if (traced) {
+				if (id != "" && pkg != "" && fixed != "") {
+					print id "\t" pkg "\t" fixed
+					read[id] = 1
+				} else {
+					unreadable = 1
+				}
 			}
 			traced = 0
 			pkg = fixed = ""
@@ -47,7 +51,7 @@ findings() {
 		END {
 			flush()
 			for (i in found) if (!(i in read)) exit 1
-			if (!count) exit 1
+			if (!count || unreadable) exit 1
 		}
 	' "$1"
 }

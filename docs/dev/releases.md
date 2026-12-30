@@ -15,6 +15,8 @@ It runs:
 - **on every tag**, in the `vulnerabilities` job of the release workflow. A tag whose code has a known reachable vulnerability publishes nothing, and the log of the job names it. Pull requests are not checked;
 - **every day**, in `.github/workflows/vulncheck.yml`, on the latest full release, with the Go version read from its published binaries.
 
+When the daily scan itself fails, the run is red, no issue is opened, and GitHub notifies the last person who edited the schedule. The version of `govulncheck` is pinned in the scan script and has to be raised by hand.
+
 ### Before pushing a tag
 
 Run the scan on the commit to be tagged, from the `claude` container:
@@ -29,11 +31,11 @@ The same check can be run on GitHub for any branch, without opening any issue: t
 gh workflow run vulncheck.yml -f ref=release/v2.0.1
 ```
 
-When a tag is refused, update what the log names on the branch of the release, with its own ticket, then tag the new commit. Delete the refused tag first if its name is to be used again (`git push origin :refs/tags/<tag>`, then `git tag -d <tag>`).
+When a tag is refused, update what the log names on the branch of the release, with its own ticket, then tag the new commit. When no version fixes a vulnerability, releases stay blocked until the code no longer reaches it or the maintainer decides otherwise in a ticket. Delete the refused tag first if its name is to be used again (`git push origin :refs/tags/<tag>`, then `git tag -d <tag>`).
 
 ### When a release is affected
 
-The daily scan reports in one issue per minor version, "Update X.Y.x to fix known vulnerabilities", labelled `01-to_plan`. It lists the release and, for each vulnerability, the module or standard library package and the version that fixes it. A new finding updates the list and adds a comment. The scan rewrites only its section of the description, so write the plan outside of it.
+The daily scan reports in one issue per minor version, "Update X.Y.x to fix known vulnerabilities", labelled `01-to_plan`. It lists the release and, for each vulnerability, the module or standard library package and the version that fixes it. A change of the findings updates the list and adds a comment. The scan rewrites only its section of the description, so write the plan outside of it. Do not change the title of the issue: the scan recognises it by its title.
 
 1. Plan the issue as any ticket (see [ticket-workflow.md](ticket-workflow.md)).
 2. Ship the fix as a patch release, following [A fix for a supported version](git-workflow.md#a-fix-for-a-supported-version). A vulnerability of the standard library is fixed by raising `GO_VERSION` in `gates.yml`, one of a module by updating it in `code/go.mod`.
