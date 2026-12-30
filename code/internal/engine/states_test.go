@@ -58,3 +58,28 @@ func TestThreeStates(t *testing.T) {
 		p.Payload[0] = 'x'
 	}
 }
+
+func TestRestoreNamedStates(t *testing.T) {
+	c := loadCfg(t, sourceConfig, nil)
+	s, w := engine.Restore(c, engine.Snapshot{Outputs: map[string]engine.Entry{"lamp": {Value: "high", ChangedAt: t0}}})
+	if len(w) != 0 {
+		t.Fatal(w)
+	}
+	if e := engine.Export(s).Outputs["lamp"]; e.Value != "high" || !e.ChangedAt.Equal(t0) {
+		t.Errorf("entry = %+v", e)
+	}
+	for _, saved := range []any{"ON", "High", "", 1.0, true} {
+		s, w := engine.Restore(c, engine.Snapshot{Outputs: map[string]engine.Entry{"lamp": {Value: saved, ChangedAt: t0}}})
+		if len(w) != 1 || w[0].Item != "lamp" {
+			t.Errorf("%#v: warnings = %v", saved, w)
+		}
+		if got := engine.Export(s).Outputs; len(got) != 0 {
+			t.Errorf("%#v: kept %v", saved, got)
+		}
+		// The output then starts as one that was never commanded.
+		_, res := engine.Step(c, s, t0, engine.Reconnect{})
+		if len(res.Publications) != 1 || res.Publications[0].State != "dim" || res.Publications[0].Reason != "changed" {
+			t.Errorf("%#v: publications = %+v", saved, res.Publications)
+		}
+	}
+}
