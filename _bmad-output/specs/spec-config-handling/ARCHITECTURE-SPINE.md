@@ -275,7 +275,7 @@ flowchart TD
     
     The gates live in their own workflow (`gates.yml`), which also runs on every pull request.
     
-    The release workflow then publishes `linux_amd64`, `linux_arm64`, `linux_armv7` and `darwin_arm64` archives with `checksums.txt`. Each archive holds the binary, `README.md`, `LICENSE` (MIT, from version 2.0.0 on) and a `THIRD_PARTY_LICENSES` file generated from the modules linked into that binary, which is not committed. A tag with a pre-release suffix (`vX.Y.Z-<suffix>`) is published as a GitHub pre-release.
+    The release workflow then publishes `linux_amd64`, `linux_arm64`, `linux_armv7` and `darwin_arm64` archives with `checksums.txt`. Each archive holds the binary, `README.md`, `LICENSE` (MIT, from version 2.0.0 on) and a `THIRD_PARTY_LICENSES` file generated from the modules linked into that binary, which is not committed. A tag with a pre-release suffix (`vX.Y.Z-<suffix>`) is published as a GitHub pre-release. The notes of a full release start with a sentence saying that only the latest minor version is supported, with a link to `SECURITY.md` on `master`.
 
 ### AD-16 — User documentation ships with the behavior
 
