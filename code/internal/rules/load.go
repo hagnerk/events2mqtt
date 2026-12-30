@@ -169,7 +169,11 @@ type rawPolicy struct {
 type rawOutput struct {
 	head
 	topic, def, observed, minOn, minOff scalar
-	policies                            []rawPolicy
+	// value, field and refresh belong to a value output.
+	value, field, refresh scalar
+	policies              []rawPolicy
+	// policiesKey says whether, and where, the policies key is written.
+	policiesKey scalar
 }
 
 // builder accumulates the decoded items and the errors.
@@ -488,15 +492,16 @@ func (b *builder) decodeOutput(f int, it entry) {
 	path := fmt.Sprintf("output %q", it.key)
 	o := &rawOutput{head: head{name: it.key, file: f, line: it.k.Line}}
 	b.outputs = append(b.outputs, o)
-	m, ok, _ := b.mapping(f, it.v, path, []string{"topic", "default", "observed", "min_on", "min_off", "policies"}, false)
+	m, ok, _ := b.mapping(f, it.v, path, []string{"topic", "default", "observed", "min_on", "min_off", "policies", "value", "field", "refresh"}, false)
 	if !ok {
 		o.bad = true
 		return
 	}
 	good := true
-	b.fields(f, m, path, &good, []string{"topic", "default", "observed", "min_on", "min_off"},
-		[]*scalar{&o.topic, &o.def, &o.observed, &o.minOn, &o.minOff})
+	b.fields(f, m, path, &good, []string{"topic", "default", "observed", "min_on", "min_off", "value", "field", "refresh"},
+		[]*scalar{&o.topic, &o.def, &o.observed, &o.minOn, &o.minOff, &o.value, &o.field, &o.refresh})
 	if e := find(m, "policies"); e != nil {
+		o.policiesKey = scalar{line: e.k.Line, set: true}
 		if e.v.Kind != yaml.SequenceNode {
 			b.errorf(f, e.v.Line, path, "key \"policies\": expected a sequence, found %s", kindName(e.v))
 			good = false
