@@ -8,12 +8,20 @@
 | One of many small tickets of the same milestone | `master` | `release/<milestone>` |
 | A bug or security fix for a published version | the tag of that version | `release/<fixed version>` |
 
+## Branch names
+
+By default, a working branch is named after its ticket: `#<ticket number>-<short description in snake_case>`. For example, the branch of the ticket 1, "Publish the value of a numeric input into a JSON field of an output", is `#1-add_numeric_input`.
+
+The name has to be quoted in a shell, where a word that starts with `#` begins a comment.
+
 ## A ticket
 
 ```sh
 git fetch origin
-git switch -c <branch> origin/master
+git switch -c '#1-add_numeric_input' origin/master
 ```
+
+The development commits are made on this branch, as many as needed. The pull request is only opened once the work is considered finished.
 
 Once the pull request is merged into `master`, the branch is deleted.
 
@@ -43,7 +51,7 @@ A bug or security fix must not ship the unfinished work of `master`, so it start
 2. Create the branch of the fix from the same tag, and open its pull request against `release/v1.0.9`:
 
    ```sh
-   git switch -c <branch> v1.0.8
+   git switch -c '#<ticket number>-<description>' v1.0.8
    ```
 
 3. Once everything is merged and checked, push the tag `v1.0.9` on the last commit of the release branch, which publishes the release:
