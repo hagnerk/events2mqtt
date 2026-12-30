@@ -232,3 +232,56 @@ func TestValueTrace(t *testing.T) {
 		t.Errorf("trace:\n%s", got)
 	}
 }
+
+// A value missing at a reconnection is sent once when it returns, even when it
+// is the number already kept.
+func TestValueOwedAfterReconnect(t *testing.T) {
+	c := loadCfg(t, `inputs:
+  a: {topic: t/a, field: temp, type: number}
+  b: {topic: t/b, field: temp, type: number}
+derived:
+  ratio: a / b
+outputs:
+  quot: {topic: t/quot/set, value: ratio, field: q, refresh: 30m}
+`, nil)
+	running, _ := engine.Step(c, fresh(t, c), t0, msg("t/a", `{"temp":3}`))
+	running, _ = engine.Step(c, running, t0, msg("t/b", `{"temp":2}`))
+	saved := engine.Export(running)
+
+	inProcess, _ := engine.Step(c, running, t0, msg("t/b", `{"temp":0}`))
+	partial := engine.Export(running)
+	delete(partial.Inputs, "b")
+	restored, w := engine.Restore(c, partial)
+	if len(w) != 0 {
+		t.Fatal(w)
+	}
+
+	for name, s := range map[string]engine.State{"in process": inProcess, "restored": restored} {
+		t.Run(name, func(t *testing.T) {
+			s, res := engine.Step(c, s, t0.Add(time.Minute), engine.Reconnect{})
+			wantSent(t, res, "quot")
+			// Inspect neither sends nor forgets what is owed.
+			s, _ = engine.Step(c, s, t0.Add(time.Minute), engine.Inspect{})
+
+			back := t0.Add(2 * time.Minute)
+			s, res = engine.Step(c, s, back, msg("t/b", `{"temp":2}`))
+			wantSent(t, res, "quot", `{"q":1.5} reconnect`)
+			if !res.Deadline.Equal(back.Add(30 * time.Minute)) {
+				t.Errorf("deadline = %v", res.Deadline)
+			}
+			if e := engine.Export(s).Outputs["quot"]; !e.ChangedAt.Equal(saved.Outputs["quot"].ChangedAt) {
+				t.Errorf("changed_at moved: %+v", e)
+			}
+			_, res = engine.Step(c, s, back.Add(time.Minute), engine.Deadline{})
+			wantSent(t, res, "quot")
+			if res.StateChanged {
+				t.Error("the state changed")
+			}
+		})
+	}
+
+	// A different number is a change.
+	s, _ := engine.Step(c, inProcess, t0, engine.Reconnect{})
+	_, res := engine.Step(c, s, t0, msg("t/b", `{"temp":4}`))
+	wantSent(t, res, "quot", `{"q":0.75} changed`)
+}

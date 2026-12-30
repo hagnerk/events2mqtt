@@ -54,6 +54,9 @@ type outputState struct {
 	changedAt time.Time
 	// publishedAt is not persisted.
 	publishedAt time.Time
+	// owed is true when a value output had no value at a reconnection, so it
+	// has still to publish for it. It is not persisted.
+	owed bool
 }
 
 // State is the opaque, mutable-by-nobody state of the engine. Step returns a

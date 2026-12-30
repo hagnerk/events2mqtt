@@ -51,12 +51,13 @@ The owner of a Zigbee home wants a different engine. The home has radiator valve
 - **CAP-5**
   - **intent:** An output is of one of two kinds, and declares a command topic in both.
     - A *state output* declares a default state, an ordered list of named policies (`when` → `state`) and `min_on`/`min_off` protection against short cycling.
-    - A *value output* declares a `value` (the bare name of a number input or of a numeric derived state), a `field` (the JSON key of the payload) and an optional `refresh` (a duration). It takes none of `default`, `policies`, `min_on`, `min_off` and `observed`.
+    - A *value output* declares a `value` (the bare name of a number input or of a numeric derived state), a `field` (the JSON key of the payload) and an optional `refresh` (a duration of at least 1 minute). It takes none of `default`, `policies`, `min_on`, `min_off` and `observed`.
   - **success:**
     - The first policy whose condition is true decides the state, and the default applies when none is true.
     - A state change requested before `min_on` or `min_off` has elapsed is held back until that time.
     - The engine publishes `{"state":"ON"}` or `{"state":"OFF"}` to the command topic of a state output.
     - For a value output it publishes a JSON object with the single key `field`, holding the number unrounded. Nothing is published while the value is `nil` or not finite.
+    - A `refresh` below 1 minute stops the service at startup: it is longer than a full retry cycle, so the final error of CAP-6 is reached.
 - **CAP-6**
   - **intent:** The engine reconciles continuously. On every input change or time deadline, it recomputes every output and publishes only the outputs whose desired state differs from the last command.
   - **success:**
@@ -97,7 +98,7 @@ The owner of a Zigbee home wants a different engine. The home has radiator valve
   - **intent:** The engine stays connected to the MQTT broker. After losing the connection, it reconnects automatically with backoff, subscribes again, and republishes the desired state of every output.
   - **success:**
     - When the broker is restarted, the engine connects and subscribes again without operator action.
-    - It then republishes every output once, even those with no detected difference. A value output whose value is `nil` or not finite publishes nothing.
+    - It then republishes every output once, even those with no detected difference. A value output whose value is `nil` or not finite publishes nothing then, and publishes once when its value is available again, even if it is the number last published.
     - Inputs keep their last values during the outage, and commands computed during the outage are not queued.
 - **CAP-13**
   - **intent:** The operator runs `events2mqtt check [path]` to validate a rule configuration without starting the service.

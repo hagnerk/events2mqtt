@@ -162,8 +162,9 @@ outputs:
 
 - `value` and `field` are both required. `value` is a bare name, never an expression. `default`, `policies`, `min_on`, `min_off` and `observed` are refused with them, and `field` and `refresh` are refused without `value`.
 - The payload is a JSON object with the single key `field`. The number is sent unrounded.
-- It is published when it differs from the last number published, on reconnection, and when `refresh` (a duration greater than 0) has elapsed since the last publication. `refresh` is a reported deadline, not a periodic tick.
-- A `nil` or non-finite value (a division by zero) publishes nothing and keeps the last published number; a non-finite one logs a warning.
+- It is published when it differs from the last number published, on reconnection, and when `refresh` has elapsed since the last publication. `refresh` is a reported deadline, not a periodic tick.
+- `refresh` is at least 1 minute, longer than a full retry cycle, so that the final error of an unacknowledged command (CAP-6) is reached.
+- A `nil` or non-finite value (a division by zero) publishes nothing and keeps the last published number; a non-finite one logs a warning. A value missing at reconnection is published once when it returns.
 
 ## Arithmetic
 

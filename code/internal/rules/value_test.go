@@ -55,6 +55,7 @@ func TestValueOutputRefusals(t *testing.T) {
 		{"bool derived", "value: warm, field: f", `key "value": "warm" must be a number, found bool`},
 		{"bad refresh", "value: temp, field: f, refresh: often", `key "refresh": "often" is not a Go duration such as 30s or 5m`},
 		{"zero refresh", "value: temp, field: f, refresh: 0s", `key "refresh" must be greater than 0`},
+		{"short refresh", "value: temp, field: f, refresh: 59s", `key "refresh" must be at least 1m`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, errs := load(t, valueHead+"  v: {topic: t/v, "+tc.keys+"}\n", nil)
@@ -86,4 +87,17 @@ outputs:
 		t.Errorf("errors: %v", errs)
 	}
 	wantContains(t, errs, `derived "broken"`)
+}
+
+func TestValueOutputMinimumRefresh(t *testing.T) {
+	_, errs := load(t, valueHead+"  v: {topic: t/v, value: temp, field: f, refresh: 1m}\n", nil)
+	wantErrors(t, errs)
+}
+
+func TestValueOutputTopic(t *testing.T) {
+	const p = `f.yaml:11: output "v": `
+	_, errs := load(t, valueHead+"  v: {value: temp, field: f}\n", nil)
+	wantErrors(t, errs, p+`missing key "topic"`)
+	_, errs = load(t, valueHead+"  v: {topic: t/+, value: temp, field: f}\n", nil)
+	wantErrors(t, errs, p+`key "topic": wildcards + and # are not allowed in "t/+"`)
 }

@@ -25,7 +25,8 @@ type Message struct {
 // Deadline fires when a reported deadline is reached.
 type Deadline struct{}
 
-// Reconnect fires after (re)connecting: every output is published again.
+// Reconnect fires after (re)connecting: every output is published again. A
+// value output without a value publishes once the value is available.
 type Reconnect struct{}
 
 // Inspect evaluates everything without changing or publishing anything.
@@ -186,15 +187,23 @@ func Step(c *Compiled, state State, now time.Time, trigger Trigger) (State, Resu
 			}
 			res.Traces = append(res.Traces, tr)
 			res.Desired[o.Name] = tr.Desired
-			// Without a value nothing is sent and the last one is kept.
-			if inspect || !ok {
+			if inspect {
+				continue
+			}
+			// Without a value nothing is sent and the last one is kept; the
+			// publication of a reconnection is then owed.
+			if !ok {
+				if reconnect {
+					cur.owed = true
+					work.outputs[o.Name] = cur
+				}
 				continue
 			}
 			reason := ""
 			switch {
 			case !cur.hasNumber || v != cur.number:
 				reason = "changed"
-			case reconnect:
+			case reconnect || cur.owed:
 				reason = "reconnect"
 			// publishedAt is zero until this process has published once.
 			case o.Refresh > 0 && !cur.publishedAt.IsZero() && !now.Before(cur.publishedAt.Add(o.Refresh)):
@@ -203,6 +212,7 @@ func Step(c *Compiled, state State, now time.Time, trigger Trigger) (State, Resu
 			next := cur
 			if reason != "" {
 				next.publishedAt = now
+				next.owed = false
 			}
 			if o.Refresh > 0 && !next.publishedAt.IsZero() {
 				ctx.report(next.publishedAt.Add(o.Refresh))

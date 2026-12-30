@@ -113,14 +113,15 @@ outputs:
     topic: zigbee2mqtt/trv_living_room/set
     value: living_room_temp              # a number: an input or a derived state
     field: external_temperature_input    # the JSON key of the payload
-    refresh: 30m                         # optional, a Go duration greater than 0
+    refresh: 30m                         # optional, a Go duration of at least 1m
 ```
 
 - `value` and `field` are both required. `value` is the bare name of an input of type `number` or of a derived state that returns a number, never an expression: declare a derived state to compute one, for example `(thermo_1 + thermo_2) / 2`.
 - `default`, `policies`, `min_on`, `min_off` and `observed` are refused on a value output, and `field` and `refresh` are refused without `value`.
 - The payload is a JSON object with the single key `field`, for example `{"external_temperature_input":22.4}`. The number is not rounded: a computed value may read `22.400000000000002`.
-- It is published when it differs from the last number published, on reconnection, and, with `refresh`, when that long has passed since the last publication, so that a device which expects a regular reading keeps receiving it. A change restarts the count.
-- While the value is `nil` (a sensor that never reported) or not finite (a division by zero), nothing is published, on any occasion, and the last published number is kept. A value that is not finite logs a warning naming the output. A value that comes back after its refresh was due is sent at once.
+- It is published when it differs from the last number published, on reconnection, and, with `refresh`, when that long has passed since the last publication, so that a device which expects a regular reading keeps receiving it. A change restarts the count. The minimum of `refresh` is 1 minute, longer than a full cycle of retries of a command.
+- With no rounding, a tiny difference in a computed value counts as a change and sends a message.
+- While the value is `nil` (a sensor that never reported) or not finite (a division by zero), nothing is published, on any occasion, and the last published number is kept. A value that is not finite logs a warning naming the output. A value that comes back after its refresh was due is sent at once. A value missing at a (re)connection is sent when it returns, even if it is the number last published.
 
 ## Time deadlines
 
@@ -151,7 +152,7 @@ The engine evaluates the rules on every input message, time deadline and (re)con
 2. Latch events of the message are applied (see Latches). Derived states are computed in dependency order. A derived state that fails at run time (for example arithmetic on a never-seen input) logs a warning and is `nil`, so a condition that reads it does not match.
 3. Each state output evaluates all its policies in order. The first policy whose `when` is true decides; when none is, `default` decides. Later policies are still evaluated for the trace, but are ignored.
    The `min_on`/`min_off` hold is then applied to the decision (see Outputs): the desired state of an output is the one after the hold.
-4. A state output publishes a command when the desired state differs from the last command (an output with no command yet always differs), when the output's `observed` input receives a valid report that differs from the last command, or on reconnection, which publishes every output. A report that differs re-sends the last command once per report, and does not change the instant of the last command. The payload is exactly `{"state":"ON"}` or `{"state":"OFF"}`. A value output publishes its number as described in [Value outputs](#value-outputs).
+4. A state output publishes a command when the desired state differs from the last command (an output with no command yet always differs), when the output's `observed` input receives a valid report that differs from the last command, or on reconnection, which publishes every output (a value output without a value publishes when its value returns). A report that differs re-sends the last command once per report, and does not change the instant of the last command. The payload is exactly `{"state":"ON"}` or `{"state":"OFF"}`. A value output publishes its number as described in [Value outputs](#value-outputs).
 
 A bad payload gives one warning for each input mapped to the topic. The engine returns warnings and does not log them; the service logs them. An `Inspect` evaluation (used by `status` and `explain`) computes everything but publishes nothing and changes nothing.
 
