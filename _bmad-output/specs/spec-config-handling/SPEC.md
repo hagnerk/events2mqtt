@@ -65,7 +65,7 @@ The owner of a Zigbee home wants a different engine. The home has radiator valve
   - **success:**
     - Re-evaluating with no change publishes nothing, except for a value output whose `refresh` is due: it sends its value again `refresh` after its last publication.
     - When an output is linked through `observed` to its actuator's reported state, the report is compared with the value that the last commanded state has under the key named like the input's `field`. A report that differs publishes the whole command again, once per report. This covers a lost command and a manual change on the device alike.
-    - Startup fails when a state lacks that key or gives it another type than the input's, when all states give it the same value, or when the input declares `values` that miss one of them.
+    - Startup fails when the `observed` input is a number, when a state lacks that key or gives it another type than the input's, when all states give it the same value, or when the input declares `values` that miss one of them.
     - A command the broker does not acknowledge is sent again with backoff, at most 5 attempts in all, then an error names the output and its command topic. A resend is not a decision change.
 - **CAP-7**
   - **intent:** Time-based expression functions report the instant their value may change, and the engine wakes up at the nearest such instant without polling. `since(name, value)` measures how long an input, derived state or latch has not had a value.

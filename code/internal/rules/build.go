@@ -790,9 +790,9 @@ func (b *builder) checkValue(o *rawOutput, path string, schema engine.Schema) bo
 }
 
 // checkObserved checks that the reports of the input named by observed can be
-// compared with the states: the key named like the input's field is in every
-// state, with the input's type and values that are not all equal, and the
-// declared values of the input include them all.
+// compared with the states: the input is a string or a bool, the key named like
+// its field is in every state, with the input's type and values that are not
+// all equal, and the declared values of the input include them all.
 func (b *builder) checkObserved(o *rawOutput, path string, inputs map[string]engine.InputDef) bool {
 	name := o.observed.v
 	in, found := inputs[name]
@@ -801,6 +801,11 @@ func (b *builder) checkObserved(o *rawOutput, path string, inputs map[string]eng
 		return false
 	case !found:
 		b.errorf(o.file, o.observed.line, path, "key \"observed\": %q is not a declared input", name)
+		return false
+	case in.Kind == engine.KindNumber:
+		// A device that rounds the number would never report the one commanded,
+		// and would be sent the command again on every report.
+		b.errorf(o.file, o.observed.line, path, "key \"observed\": input %q must be a string or a bool, found %s", name, in.Kind)
 		return false
 	}
 	ok := true

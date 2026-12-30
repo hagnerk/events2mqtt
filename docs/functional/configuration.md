@@ -122,7 +122,7 @@ A policy `when` reads inputs, latches and derived states, never `state_age`.
 
 `observed` names the input that reports what the device really does. The engine compares each of its reports with the value that the commanded state has under the key named like the input's `field`. With `field: temperature_sensor_select` and the states above, a report `local_temperature` while the output is commanded `remote` sends the whole payload of `remote` again, once per report.
 
-The input can be a `string`, a `bool` or a `number`, and the rules are refused unless:
+The input is a `string` or a `bool`. A `number` is refused: a device that rounds it would never report the value it was sent, and would receive the command again on every report. The rules are also refused unless:
 
 - every state has the key, with a value of the type of the input;
 - the states do not all give it the same value (some may share one, and `observed` then does not tell them apart);

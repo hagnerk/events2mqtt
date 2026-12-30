@@ -32,7 +32,7 @@ inputs:
   
   `any(...)` is therefore true as soon as one valve reports `heat`, and `all(...)` stays false until every operand is true. An expression may test `== nil` explicitly. For example, `trv_office == "heat" || trv_office == nil` treats a silent valve as requesting heat.
 
-An input can also report an actuator's own state. Link it to the output with `observed: <input name>`; the input is a string, a bool or a number. The engine compares its report with the value that the last commanded state has under the key named like the input's `field`. When they differ, it publishes the whole command again, once per report and without waiting for `min_on`/`min_off` (CAP-6). Every state has this key, with the input's type; the values are not all equal, and the input's `values`, when declared, include all of them.
+An input can also report an actuator's own state. Link it to the output with `observed: <input name>`; the input is a string or a bool; a number is refused, since a device that rounds it would be sent the command again on every report. The engine compares its report with the value that the last commanded state has under the key named like the input's `field`. When they differ, it publishes the whole command again, once per report and without waiting for `min_on`/`min_off` (CAP-6). Every state has this key, with the input's type; the values are not all equal, and the input's `values`, when declared, include all of them.
 
 ## Derived states (`derived`) — CAP-3
 

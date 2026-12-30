@@ -124,7 +124,6 @@ func TestObservedStatesAccepted(t *testing.T) {
 		{"shared value", "select", "{a: {sel: x, k: 1}, b: {sel: x, k: 2}, c: {sel: y}}"},
 		{"free string", "free", "{a: {sel: anything}, b: {sel: else}}"},
 		{"bool", "flag", "{a: {flag: true}, b: {flag: false}}"},
-		{"number", "level", "{a: {level: 1}, b: {level: 2.5}}"},
 		{"ON and OFF", "free", "{a: {sel: ON}, b: {sel: OFF}}"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -143,7 +142,8 @@ func TestObservedStatesRefusals(t *testing.T) {
 		{"unknown input", "nope", "{a: {sel: x}, b: {sel: y}}", []string{p + `"nope" is not a declared input`}},
 		{"missing key", "select", "{a: {sel: x}, b: {other: y}}", []string{p + `state "b" has no key "sel", the field of input "select"`}},
 		{"string for bool", "flag", `{a: {flag: true}, b: {flag: "false"}}`, []string{p + `state "b": key "flag" is a string, but input "flag" is a bool`}},
-		{"string for number", "level", `{a: {level: "1"}, b: {level: 2}}`, []string{p + `state "a": key "level" is a string, but input "level" is a number`}},
+		{"number input", "level", "{a: {level: 1}, b: {level: 2.5}}", []string{p + `input "level" must be a string or a bool, found number`}},
+		{"number for string", "free", "{a: {sel: 1}, b: {sel: y}}", []string{p + `state "a": key "sel" is a number, but input "free" is a string`}},
 		{"bool for string", "free", "{a: {sel: true}, b: {sel: y}}", []string{p + `state "a": key "sel" is a bool, but input "free" is a string`}},
 		{"all equal", "select", "{a: {sel: x, k: 1}, b: {sel: x, k: 2}}", []string{p + `every state has the same "sel", so input "select" cannot tell them apart`}},
 		{"undeclared values", "select", "{a: {sel: z}, b: {sel: w}}", []string{

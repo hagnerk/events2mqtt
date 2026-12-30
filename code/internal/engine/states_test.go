@@ -94,7 +94,6 @@ func TestObservedPayloadValue(t *testing.T) {
 	}{
 		{"string", "type: string, values: [local, remote, offline]", "local", "remote", `"local"`, `"remote"`},
 		{"bool", "type: bool", "false", "true", "false", "true"},
-		{"number", "type: number", "1", "2.5", "1.0", "2.5"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c := loadCfg(t, `inputs:
