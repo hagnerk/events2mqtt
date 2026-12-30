@@ -30,7 +30,7 @@ scenarios:
         expect:
           trv_sensor: remote
 
-  - name: a reconnection keeps the restored state
+  - name: a remote_source_offline report leaves the restored selection unchanged
     at: "2026-11-02T14:00:00"
     given:
       thermo_availability: online
@@ -40,6 +40,6 @@ scenarios:
     then:
       - at: "2026-11-02T14:00:01"
         events:
-          - { topic: zigbee2mqtt/trv_living_room, payload: { temperature_sensor_select: remote_source_offline } }
+          - { topic: zigbee2mqtt/trv_bathroom, payload: { temperature_sensor_select: remote_source_offline } }
         expect:
           trv_sensor: remote

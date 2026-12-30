@@ -7,7 +7,7 @@
 # default (see configuration.md, "Silent sensors").
 inputs:
   thermo_availability:
-    topic: zigbee2mqtt/thermometer_living_room/availability
+    topic: zigbee2mqtt/thermometer_bathroom/availability
     field: state
     type: string
     values: [online, offline]
@@ -16,14 +16,14 @@ inputs:
   # can report by itself, is left out on purpose: the report is then ignored
   # with a warning instead of sending the command again.
   trv_sensor_state:
-    topic: zigbee2mqtt/trv_living_room
+    topic: zigbee2mqtt/trv_bathroom
     field: temperature_sensor_select
     type: string
     values: [local_temperature, remote_temperature]
 
 outputs:
   trv_sensor:
-    topic: zigbee2mqtt/trv_living_room/set
+    topic: zigbee2mqtt/trv_bathroom/set
     default: local                  # also until the availability is known
     observed: trv_sensor_state      # optional: a differing report re-sends the command
     states:

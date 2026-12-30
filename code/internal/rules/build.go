@@ -804,8 +804,8 @@ func (b *builder) checkObserved(o *rawOutput, path string, inputs map[string]eng
 		return false
 	}
 	ok := true
-	report := func(format string, args ...any) {
-		b.errorf(o.file, o.observed.line, path, "key \"observed\": "+format, args...)
+	report := func(line int, format string, args ...any) {
+		b.errorf(o.file, line, path, "key \"observed\": "+format, args...)
 		ok = false
 	}
 	// A state that could not be decoded is already reported and left out; the
@@ -820,20 +820,22 @@ func (b *builder) checkObserved(o *rawOutput, path string, inputs map[string]eng
 		value, has := st.values[in.Field]
 		switch {
 		case !has:
-			report("state %q has no key %q, the field of input %q", st.name.v, in.Field, name)
+			report(st.name.line, "state %q has no key %q, the field of input %q", st.name.v, in.Field, name)
 			complete = false
 		case valueKind(value) != in.Kind:
-			report("state %q: key %q is a %s, but input %q is a %s", st.name.v, in.Field, valueKind(value), name, in.Kind)
+			report(st.name.line, "state %q: key %q is a %s, but input %q is a %s", st.name.v, in.Field, valueKind(value), name, in.Kind)
 			complete = false
 		default:
 			values = append(values, value)
 			if s, isString := value.(string); isString && len(in.Values) > 0 && !slices.Contains(in.Values, s) {
-				report("state %q: %q is not one of the values of input %q (%s)", st.name.v, s, name, strings.Join(in.Values, ", "))
+				report(st.name.line, "state %q: %q is not one of the values of input %q (%s)", st.name.v, s, name, strings.Join(in.Values, ", "))
 			}
 		}
 	}
-	if complete && len(values) > 1 && !slices.ContainsFunc(values, func(v any) bool { return v != values[0] }) {
-		report("every state has the same %q, so input %q cannot tell them apart", in.Field, name)
+	// A state dropped at decoding, such as a duplicate, may be the one that
+	// differs.
+	if complete && !o.states.bad && len(values) > 1 && !slices.ContainsFunc(values, func(v any) bool { return v != values[0] }) {
+		report(o.observed.line, "every state has the same %q, so input %q cannot tell them apart", in.Field, name)
 	}
 	return ok
 }

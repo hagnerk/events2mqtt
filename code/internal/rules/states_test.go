@@ -19,7 +19,7 @@ func TestStatesAccepted(t *testing.T) {
     states:
       local: {z: local_temperature, a: ON, n: 3, f: 2.5, b: true, big: 9007199254740993, s: "7", h: "<&>"}
       remote: {state: ON}
-      third: {state: off}
+      third: {state: off, a: on, b: yes, c: no, d: ON, e: OFF, f: true, g: false}
     policies:
       - {name: p, when: pir, state: third}
 `, nil)
@@ -34,7 +34,7 @@ func TestStatesAccepted(t *testing.T) {
 	for i, want := range []string{
 		`{"a":"ON","b":true,"big":9007199254740993,"f":2.5,"h":"\u003c\u0026\u003e","n":3,"s":"7","z":"local_temperature"}`,
 		`{"state":"ON"}`,
-		`{"state":"off"}`,
+		`{"a":"on","b":"yes","c":"no","d":"ON","e":"OFF","f":true,"g":false,"state":"off"}`,
 	} {
 		if got := string(o.States[i].Payload); got != want {
 			t.Errorf("payload %d = %s, want %s", i, got, want)
@@ -159,4 +159,36 @@ func TestObservedStatesRefusals(t *testing.T) {
 			wantErrors(t, errs, tc.want...)
 		})
 	}
+}
+
+// An error about one state points at that state, one about them all at
+// observed.
+func TestObservedStatesErrorLines(t *testing.T) {
+	_, errs := load(t, observedHead+`  o:
+    topic: t
+    default: a
+    observed: select
+    states:
+      a: {other: x}
+      b: {sel: true}
+      c: {sel: z}
+  same:
+    topic: t
+    default: a
+    observed: select
+    states:
+      a: {sel: x, k: 1}
+      b: {sel: x, k: 2}
+`, nil)
+	wantErrors(t, errs,
+		`f.yaml:12: output "o": key "observed": state "a" has no key "sel", the field of input "select"`,
+		`f.yaml:13: output "o": key "observed": state "b": key "sel" is a bool, but input "select" is a string`,
+		`f.yaml:14: output "o": key "observed": state "c": "z" is not one of the values of input "select" (x, y)`,
+		`f.yaml:18: output "same": key "observed": every state has the same "sel", so input "select" cannot tell them apart`,
+	)
+}
+
+func TestObservedSkipsTheSameValueCheckOnADroppedState(t *testing.T) {
+	_, errs := load(t, observedHead+"  o: {topic: t, default: a, observed: select, states: {a: {sel: x}, b: {sel: x}, b: {sel: y}}}\n", nil)
+	wantErrors(t, errs, `f.yaml:7: output "o", key "states": duplicate key "b" (first at line 7)`)
 }

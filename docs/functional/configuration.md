@@ -114,7 +114,7 @@ A policy `when` reads inputs, latches and derived states, never `state_age`.
 
 - An output has at least two states, and any number of them.
 - A state name follows the [rule of the names](#names), is case-sensitive, and cannot be `none`, which `explain` and `status` use for an output with no command yet. It is only unique within its output.
-- A state sends at least one key. A value is a string, a boolean or a finite number; `null`, lists and nested objects are refused. `ON` and `OFF` are strings, not booleans, so `{state: ON}` is sent as `{"state":"ON"}`, the format Zigbee2MQTT expects.
+- A state sends at least one key. A value is a string, a boolean or a finite number; `null`, lists and nested objects are refused. Only `true` and `false` are booleans: unquoted `ON`, `OFF`, `on`, `off`, `yes` and `no` are strings, so `{state: ON}` is sent as `{"state":"ON"}`, the format Zigbee2MQTT expects.
 - The payload is built once, at load, with its keys in alphabetical order.
 - `explain`, `status`, the log and the state file hold the name of the state, not its payload.
 
@@ -160,6 +160,8 @@ Since version 2.0.0, a state output without `states` is refused. To keep the beh
       ON: {state: ON}
       OFF: {state: OFF}
 ```
+
+With `observed`, v1 compared the report with `ON` or `OFF` whatever the `field` of the input. Each state now needs a key of that name: when the field is not `state`, add it with the value `ON` or `OFF`, for example `ON: {state: ON, state_l1: ON}` for the field `state_l1`. The key is sent with the rest of the payload; `ON: {state_l1: ON}` is enough for a device that takes it alone.
 
 Value outputs do not change. The state file of v1 is still read: the saved commands, and the `min_on`/`min_off` counters, carry on as long as the states keep the names `ON` and `OFF`.
 

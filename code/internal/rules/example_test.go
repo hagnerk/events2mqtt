@@ -31,10 +31,10 @@ func TestDocumentedSensorFallback(t *testing.T) {
 		remote = `{"temperature_sensor_select":"remote_temperature"}`
 	)
 	availability := func(state string) engine.Message {
-		return engine.Message{Topic: "zigbee2mqtt/thermometer_living_room/availability", Payload: []byte(`{"state":"` + state + `"}`)}
+		return engine.Message{Topic: "zigbee2mqtt/thermometer_bathroom/availability", Payload: []byte(`{"state":"` + state + `"}`)}
 	}
 	report := func(sensor string) engine.Message {
-		return engine.Message{Topic: "zigbee2mqtt/trv_living_room", Payload: []byte(`{"temperature_sensor_select":"` + sensor + `"}`)}
+		return engine.Message{Topic: "zigbee2mqtt/trv_bathroom", Payload: []byte(`{"temperature_sensor_select":"` + sensor + `"}`)}
 	}
 	s, _ := engine.Restore(c, engine.Snapshot{})
 	now := time.Date(2026, 11, 2, 12, 0, 0, 0, time.UTC)
@@ -59,6 +59,34 @@ func TestDocumentedSensorFallback(t *testing.T) {
 		}
 		if got != step.want {
 			t.Errorf("step %d: published %q, want %q", i, got, step.want)
+		}
+	}
+}
+
+// The documented boiler thermostat sends the messages of v1.
+func TestDocumentedThermostat(t *testing.T) {
+	c, err := Load("../../../docs/functional/thermostat.yml", time.UTC, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, _ := engine.Restore(c, engine.Snapshot{})
+	now := time.Date(2026, 11, 2, 12, 0, 0, 0, time.UTC)
+	demand := func(state string) engine.Message {
+		return engine.Message{Topic: "zigbee2mqtt/thermostat-bureau", Payload: []byte(`{"running_state":"` + state + `"}`)}
+	}
+	// The steps are an hour apart, past min_on and min_off.
+	for i, step := range []struct {
+		trigger engine.Trigger
+		want    string
+	}{
+		{engine.Reconnect{}, `{"state":"OFF"}`},
+		{demand("heat"), `{"state":"ON"}`},
+		{demand("idle"), `{"state":"OFF"}`},
+	} {
+		var res engine.Result
+		s, res = engine.Step(c, s, now.Add(time.Duration(i)*time.Hour), step.trigger)
+		if len(res.Publications) != 1 || string(res.Publications[0].Payload) != step.want {
+			t.Errorf("step %d: publications %+v, want %s", i, res.Publications, step.want)
 		}
 	}
 }

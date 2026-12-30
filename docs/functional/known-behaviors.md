@@ -34,7 +34,7 @@ States that share the value being compared cannot be told apart: with `high: {st
 
 ## Silent sensor behind a value output
 
-A [value output](configuration.md#value-outputs) knows the last reading of its sensor, not its age. When a thermometer goes silent, its last temperature stays the value: it is sent again on reconnection, after a restart and, with `refresh`, at each period, so a thermostatic valve keeps regulating on it. To switch the valve back to its internal sensor, add a state output driven by the availability of the thermometer ([sensor-fallback.yml](sensor-fallback.yml), and [Silent sensors](configuration.md#silent-sensors)). A silent sensor is only detected as late as Zigbee2MQTT declares it offline, and the value output keeps sending the last temperature meanwhile.
+A [value output](configuration.md#value-outputs) knows the last reading of its sensor, not its age. When a thermometer goes silent, its last temperature stays the value: it is sent again on reconnection, after a restart and, with `refresh`, at each period, so a thermostatic valve keeps regulating on it. To switch the valve back to its internal sensor, add a state output driven by the availability of the thermometer ([sensor-fallback.yml](sensor-fallback.yml), and [Silent sensors](configuration.md#silent-sensors)). A silent sensor is only detected as late as Zigbee2MQTT declares it offline, and the value output keeps sending the last temperature meanwhile. When the thermometer returns and the valve is switched back to it, the valve uses the last temperature it received until the next change or `refresh`.
 
 ## Refresh after a restart
 

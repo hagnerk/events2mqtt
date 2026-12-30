@@ -310,3 +310,40 @@ outputs:
 		t.Errorf("code=%d stderr=%q stdout:\n%s", r.code, r.stderr, r.stdout)
 	}
 }
+
+// A state is shown by its name, not by its payload.
+func TestStatusAndExplainShowANamedState(t *testing.T) {
+	z := paris(t)
+	now := time.Date(2026, 10, 18, 12, 0, 0, 0, z)
+	e := newInspectEnv(t, now)
+	if err := os.WriteFile(e.env[config.EnvConfig], []byte(`inputs:
+  mode: {topic: z/mode, field: mode, type: string}
+outputs:
+  sensor:
+    topic: z/trv/set
+    default: local
+    states:
+      local: {temperature_sensor_select: local_temperature}
+      remote: {temperature_sensor_select: remote_temperature}
+    policies:
+      - {name: online, when: mode == "online", state: remote}
+`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	e.save(t, z, engine.Snapshot{
+		Inputs:  map[string]engine.Entry{"mode": {Value: "online", ChangedAt: now.Add(-time.Minute)}},
+		Outputs: map[string]engine.Entry{"sensor": {Value: "local", ChangedAt: now.Add(-time.Minute)}},
+	})
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"status"}, "\n  sensor = local (changed 2026-10-18T11:59:00+02:00)\n"},
+		{[]string{"explain", "sensor"}, "\nsensor = remote (current: local)\n"},
+	} {
+		r := e.run(t, tc.args...)
+		if r.code != exitOK || r.stderr != "" || !strings.Contains(r.stdout, tc.want) || strings.Contains(r.stdout, "temperature") {
+			t.Errorf("%v: code=%d stderr=%q stdout:\n%s", tc.args, r.code, r.stderr, r.stdout)
+		}
+	}
+}

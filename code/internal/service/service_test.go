@@ -935,4 +935,12 @@ outputs:
 	h.clock.Advance(2 * time.Second)
 	h.expect(high)
 	h.nextDone()(nil)
+	if err := h.stop(); err != nil {
+		t.Fatal(err)
+	}
+	changes := changeLines(h.logs.String())
+	if len(changes) != 2 || !strings.Contains(changes[0], "output=lamp state=dim") ||
+		!strings.Contains(changes[1], "output=lamp state=high") || !strings.Contains(changes[1], "lamp = high (current: dim)") {
+		t.Errorf("change lines = %q", changes)
+	}
 }
