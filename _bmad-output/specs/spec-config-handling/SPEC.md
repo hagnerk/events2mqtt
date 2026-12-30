@@ -50,19 +50,22 @@ The owner of a Zigbee home wants a different engine. The home has radiator valve
   - **success:** The three-level kitchen button scenario in `configuration-model.md` passes in its latch fixture: each press is consumed exactly once, no press is ignored, and the latch returns to its initial value after `reset_after`.
 - **CAP-5**
   - **intent:** An output is of one of two kinds, and declares a command topic in both.
-    - A *state output* declares a default state, an ordered list of named policies (`when` → `state`) and `min_on`/`min_off` protection against short cycling.
-    - A *value output* declares a `value` (the bare name of a number input or of a numeric derived state), a `field` (the JSON key of the payload) and an optional `refresh` (a duration of at least 1 minute). It takes none of `default`, `policies`, `min_on`, `min_off` and `observed`.
+    - A *state output* declares its `states` (at least two, each a free name and the JSON object to send for it), a `default` state, an ordered list of named policies (`when` → `state`) and an optional `observed` input. `default` and the policies name declared states. A state name follows the rule of the item names and is not `none`. A payload has at least one key; its values are strings, booleans or finite numbers, never `null`, a list or an object.
+    - `min_on`/`min_off` protection against short cycling is only accepted on a state output whose states are exactly `ON` and `OFF`.
+    - A *value output* declares a `value` (the bare name of a number input or of a numeric derived state), a `field` (the JSON key of the payload) and an optional `refresh` (a duration of at least 1 minute). It takes none of `states`, `default`, `policies`, `min_on`, `min_off` and `observed`.
   - **success:**
     - The first policy whose condition is true decides the state, and the default applies when none is true.
     - A state change requested before `min_on` or `min_off` has elapsed is held back until that time.
-    - The engine publishes `{"state":"ON"}` or `{"state":"OFF"}` to the command topic of a state output.
+    - The engine publishes the JSON object of the decided state, with its keys in alphabetical order, to the command topic of a state output. `ON: {state: ON}` gives exactly `{"state":"ON"}`.
+    - A state output without `states` stops the service at startup. The v1 syntax, without this key, is not read.
     - For a value output it publishes a JSON object with the single key `field`, holding the number unrounded. Nothing is published while the value is `nil` or not finite.
     - A `refresh` below 1 minute stops the service at startup: it is longer than a full retry cycle, so the final error of CAP-6 is reached.
 - **CAP-6**
   - **intent:** The engine reconciles continuously. On every input change or time deadline, it recomputes every output and publishes only the outputs whose desired state differs from the last command.
   - **success:**
     - Re-evaluating with no change publishes nothing, except for a value output whose `refresh` is due: it sends its value again `refresh` after its last publication.
-    - When an output is linked through `observed` to its actuator's reported state, a report that differs from the last command publishes that command again, once per report. This covers a lost command and a manual change on the device alike.
+    - When an output is linked through `observed` to its actuator's reported state, the report is compared with the value that the last commanded state has under the key named like the input's `field`. A report that differs publishes the whole command again, once per report. This covers a lost command and a manual change on the device alike.
+    - Startup fails when a state lacks that key or gives it another type than the input's, when all states give it the same value, or when the input declares `values` that miss one of them.
     - A command the broker does not acknowledge is sent again with backoff, at most 5 attempts in all, then an error names the output and its command topic. A resend is not a decision change.
 - **CAP-7**
   - **intent:** Time-based expression functions report the instant their value may change, and the engine wakes up at the nearest such instant without polling. `since(name, value)` measures how long an input, derived state or latch has not had a value.
@@ -81,7 +84,7 @@ The owner of a Zigbee home wants a different engine. The home has radiator valve
 - **CAP-11**
   - **intent:** The engine's state survives a restart. The following are saved to disk on every change and restored at startup:
     - input and latch values, each with the instant it last changed;
-    - each output's last command (a state or a number), with the instant it last changed;
+    - each output's last command (the name of a state, or a number), with the instant it last changed;
     - `since` instants.
     
     Restoring has no age limit: a restored value is the last known value, as if the service had never stopped.
@@ -137,7 +140,8 @@ The owner of a Zigbee home wants a different engine. The home has radiator valve
 - Detection of multi-press gestures inside the engine.
 - Incremental evaluation through a dependency graph.
 - TLS to the broker in v1; the connection is plaintext.
-- Publishing state objects with several fields (`brightness`, `color_temp`, …). `state: ON` is already shorthand for `{state: ON}`, so these can be added later without breaking existing configurations. A single number, computed or not, is published by a value output (CAP-5); custom payloads for each state, rounding and a change threshold are not provided.
+- Computed values inside the payload of a state, and nested objects or lists in it. A state sends fixed values (CAP-5); a single number, computed or not, is published by a value output. Rounding and a change threshold are not provided.
+- Reading the v1 syntax of a state output, without `states`.
 - A periodic safety tick. The engine wakes only on MQTT messages and reported deadlines.
 - A general-purpose scripting language such as Starlark.
 - Device protocols other than MQTT.
