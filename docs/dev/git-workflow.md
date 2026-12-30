@@ -34,7 +34,7 @@ git push origin origin/master:refs/heads/release/v1.1.0
 ```
 
 1. Each ticket branch still starts from `master`, not from the release branch, and its pull request targets `release/v1.1.0`.
-2. When the milestone is complete, a last pull request merges `release/v1.1.0` into `master`. GitHub only closes an issue from a `Closes #<number>` mention when the pull request targets the default branch, so these mentions go in this one.
+2. When the milestone is complete, a last pull request merges `release/v1.1.0` into `master`. GitHub only closes an issue from a `Closes #<number>` mention when the pull request targets the default branch, so these mentions go in this one, one for each ticket of the milestone.
 3. The tag `v1.1.0` is pushed on `master`, which publishes the release (see [releases.md](releases.md)), and the release branch is deleted.
 
 ## A fix for a published version
@@ -63,6 +63,7 @@ A bug or security fix must not ship the unfinished work of `master`, so it start
    ```
 
 4. Bring the fix to `master` with its own pull request, for example with `git cherry-pick -x`, unless `master` is not affected. Otherwise the bug comes back in the next version.
-5. Delete the release branch, after the tag is pushed: the tag is what keeps its commits.
+5. Close the tickets by hand, since the release branch is not merged into the default branch.
+6. Delete the release branch, after the tag is pushed: the tag is what keeps its commits.
 
 The gates of a pull request are read from its own branches. `v1.0.0` was published before `gates.yml` existed, so a fix that starts from it has to bring this file along to be checked before the tag is pushed.

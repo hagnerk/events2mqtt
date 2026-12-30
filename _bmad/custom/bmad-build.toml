@@ -7,7 +7,7 @@
 
 # Ticket gate (issue #7): no implementation without a discussed and approved ticket.
 activation_steps_append = [
-  "Ticket gate. If the work is a GitHub issue, or a spec built from one, run `gh issue view <number> --json number,title,body,labels,comments` now, even if the ticket was read earlier. Without the `ready` label, do not go to step 01: follow steps 1 to 3 of docs/dev/ticket-workflow.md with the user (discuss, write the plan on the ticket, get an explicit approval) and change no code. With the label, the description of the issue and its `## Plan` are the intent: carry every micro-task into the spec, and lead the spec slug with `gh-<number>-`.",
+  "Ticket gate. If the work is a GitHub issue, or a spec built from one, run `gh issue view <number> --json number,title,body,labels,comments` now, even if the ticket was read earlier. Without the `02-to_develop` label, do not go to step 01: follow steps 1 to 3 of docs/dev/ticket-workflow.md with the user (discuss, write the plan on the ticket, get an explicit approval) and change no code. With the label, the description of the issue and its `## Plan` are the intent: carry every micro-task into the spec, and lead the spec slug with `gh-<number>-`.",
 ]
 
 persistent_facts = [

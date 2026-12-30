@@ -5,5 +5,5 @@
 
 persistent_facts = [
   "file:{project-root}/docs/dev/ticket-workflow.md",
-  "The epics and stories to assess are the GitHub milestones and issues. Once the user approves a change, record it on the issues concerned, and remove the `ready` label from every ticket whose plan is no longer valid.",
+  "The epics and stories to assess are the GitHub milestones and issues. Once the user approves a change, record it on the issues concerned, and put every ticket whose plan is no longer valid back to `01-to_plan`.",
 ]
