@@ -8,12 +8,14 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 const (
-	reportScript = "report-vulnerabilities.sh"
-	bot          = "github-actions[bot]"
-	issueTitle   = "Update 2.0.x to fix known vulnerabilities"
+	reportScript     = "report-vulnerabilities.sh"
+	inactivityScript = "report-inactivity.sh"
+	bot              = "github-actions[bot]"
+	issueTitle       = "Update 2.0.x to fix known vulnerabilities"
 )
 
 // fakeGh stands for gh. It serves the list of issues and their descriptions
@@ -269,5 +271,67 @@ func TestReportFailures(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+const commit = "69bbca3454ca0c4bca17b5b4edcbbf08b56ee712"
+
+func daysAgo(days int, offset time.Duration) string {
+	return strconv.FormatInt(time.Now().Add(-time.Duration(days)*24*time.Hour+offset).Unix(), 10)
+}
+
+// reminders is a repository whose list holds the given lines, in the columns of
+// report-inactivity.sh.
+func reminders(t *testing.T, lines string) gh {
+	t.Helper()
+	g := newGh(t)
+	write(t, filepath.Join(g.dir, "list"), lines, 0o644)
+	return g
+}
+
+func TestInactivity(t *testing.T) {
+	marker := "<!-- inactivity:" + commit + " -->"
+	tests := []struct {
+		name, list, date, writes string
+	}{
+		{"recent commit", "", daysAgo(1, 0), ""},
+		{"45 days", "", daysAgo(45, time.Hour), ""},
+		{"older than 45 days", "", daysAgo(45, -time.Hour), "create\n"},
+		{"already reminded", "7\t" + bot + "\t" + marker + "\n", daysAgo(50, 0), ""},
+		{"reminder of another commit", "7\t" + bot + "\t<!-- inactivity:0123456 -->\n", daysAgo(50, 0), "create\n"},
+		{"issue of a user", "7\tsomeone\t" + marker + "\n", daysAgo(50, 0), "create\n"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			g := reminders(t, test.list)
+			out, status := g.sh(inactivityScript, nil, commit, test.date)
+			if status != 0 || g.file("writes") != test.writes {
+				t.Fatalf("status = %d, writes = %q: %s", status, g.file("writes"), out)
+			}
+			if test.writes == "" {
+				return
+			}
+			if !strings.Contains(g.file("written-create"), marker) {
+				t.Errorf("description lacks the marker: %s", g.file("written-create"))
+			}
+			if !strings.Contains(g.file("args-create"), "--label\n01-to_plan\n") {
+				t.Errorf("args = %q", g.file("args-create"))
+			}
+		})
+	}
+}
+
+func TestInactivityDryRunAndFailures(t *testing.T) {
+	g := reminders(t, "")
+	out, status := g.sh(inactivityScript, []string{"DRY_RUN=1"}, commit, daysAgo(50, 0))
+	if status != 0 || g.file("writes") != "" || !strings.Contains(out, "dry run: gh issue create") {
+		t.Errorf("status = %d, writes = %q: %s", status, g.file("writes"), out)
+	}
+	for _, command := range []string{"list", "create"} {
+		g := reminders(t, "")
+		write(t, filepath.Join(g.dir, "fail-"+command), "", 0o644)
+		if out, status := g.sh(inactivityScript, nil, commit, daysAgo(50, 0)); status == 0 {
+			t.Errorf("%s: the script succeeded: %s", command, out)
+		}
 	}
 }
