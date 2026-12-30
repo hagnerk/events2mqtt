@@ -7,7 +7,7 @@
 | A ticket, in general | `master` | `master` |
 | One of many small tickets of the same milestone | `master` | `release/<milestone>` |
 | A sub-issue | no new branch: the branch of its main ticket | the target of the main ticket |
-| A bug or security fix for a published version | the tag of that version | `release/<fixed version>` |
+| A bug or security fix for a supported version | the tag of that version | `release/<fixed version>` |
 
 ## Branch names
 
@@ -67,6 +67,8 @@ git push origin origin/master:refs/heads/release/v1.1.0
 3. The tag `v1.1.0` is pushed on `master`, which publishes the release (see [releases.md](releases.md)), and the release branch is deleted.
 
 ## A fix for a published version
+
+Only the supported versions, listed in [SECURITY.md](../../SECURITY.md#supported-versions), receive fixes: no older minor version is maintained in parallel, even for a security fix.
 
 A bug or security fix must not ship the unfinished work of `master`, so it starts from the version it fixes. For example, for a bug found in `v1.0.8`:
 
