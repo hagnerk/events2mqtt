@@ -235,6 +235,61 @@ func TestExplainShowsHold(t *testing.T) {
 	}
 }
 
+// With more than two states, explain names the requested state, whether a
+// policy or default decides.
+func TestExplainShowsRequestedState(t *testing.T) {
+	z := paris(t)
+	now := time.Date(2026, 12, 30, 15, 0, 0, 0, z)
+	const fan = `inputs:
+  humidity: {topic: z/h, field: humidity, type: number}
+  motion: {topic: z/m, field: occupancy, type: bool}
+outputs:
+  fan:
+    topic: z/fan/set
+    states: {off: {speed: off}, low: {speed: low}, high: {speed: high}}
+    default: off
+    min_duration: {low: 10m}
+    policies:
+      - {name: humid, when: humidity > 70, state: high}
+      - {name: presence, when: motion, state: low}
+`
+	for _, tc := range []struct {
+		name     string
+		humidity float64
+		motion   bool
+		want     string
+	}{
+		{"policy", 80, true, `fan = low (current: low)
+  [1] humid     humidity > 70   -> TRUE   <- decides high, held until 2026-12-30T15:06:00+01:00
+  [2] presence  motion          -> TRUE   (ignored)
+`},
+		{"default", 50, false, `fan = low (current: low)
+  [1] humid     humidity > 70   -> FALSE
+  [2] presence  motion          -> FALSE
+  default -> off  held until 2026-12-30T15:06:00+01:00
+`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newInspectEnv(t, now)
+			if err := os.WriteFile(e.env[config.EnvConfig], []byte(fan), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			e.save(t, z, engine.Snapshot{
+				Inputs: map[string]engine.Entry{
+					"humidity": {Value: tc.humidity, ChangedAt: now.Add(-time.Hour)},
+					"motion":   {Value: tc.motion, ChangedAt: now.Add(-time.Hour)},
+				},
+				Outputs: map[string]engine.Entry{"fan": {Value: "low", ChangedAt: now.Add(-4 * time.Minute)}},
+			})
+			r := e.run(t, "explain", "fan")
+			want := "time zone: Europe/Paris\nas of: 2026-12-30T15:00:00+01:00\n" + tc.want
+			if r.code != exitOK || r.stdout != want || r.stderr != "" {
+				t.Errorf("code=%d stderr=%q stdout:\n%s\nwant:\n%s", r.code, r.stderr, r.stdout, want)
+			}
+		})
+	}
+}
+
 func TestExplainUnknownOutput(t *testing.T) {
 	e := newInspectEnv(t, time.Date(2026, 10, 18, 12, 0, 0, 0, time.UTC))
 	r := e.run(t, "explain", "boiler")

@@ -709,7 +709,7 @@ func TestHoldMinDuration(t *testing.T) {
 		t.Errorf("hold off: %v %v", res.Desired, res.Deadline)
 	}
 	got = engine.FormatTrace(res.Traces[0])
-	if !strings.Contains(got, "<- decides  held until 2026-11-02T15:15:00+01:00") {
+	if !strings.Contains(got, "<- decides ON, held until 2026-11-02T15:15:00+01:00") {
 		t.Errorf("trace:\n%s", got)
 	}
 }
@@ -951,5 +951,39 @@ func TestMinDurationAfterRestart(t *testing.T) {
 	_, res := engine.Step(c, restarted, at, want("heating"))
 	if res.Desired["boiler"] != "idle" || res.Deadline.Sub(at) != 7*time.Minute {
 		t.Errorf("desired %v, %v left, want 7m", res.Desired, res.Deadline.Sub(at))
+	}
+}
+
+// A held decision names the requested state among more than two, whether a
+// policy or default decides.
+func TestMinDurationTrace(t *testing.T) {
+	c := loadCfg(t, durationConfig, nil)
+	s := restoreBoiler(t, c, "low")
+
+	_, res := engine.Step(c, s, h0, want("high"))
+	got := engine.FormatTrace(res.Traces[0])
+	wantTrace := `boiler = low (current: low)
+  [1] heat  want == "heating"   -> FALSE
+  [2] low   want == "low"       -> FALSE
+  [3] high  want == "high"      -> TRUE   <- decides high, held until 2026-11-02T15:10:00+01:00`
+	if got != wantTrace {
+		t.Errorf("policy:\n%s\nwant:\n%s", got, wantTrace)
+	}
+
+	_, res = engine.Step(c, s, h0, want("off"))
+	got = engine.FormatTrace(res.Traces[0])
+	wantTrace = `boiler = low (current: low)
+  [1] heat  want == "heating"   -> FALSE
+  [2] low   want == "low"       -> FALSE
+  [3] high  want == "high"      -> FALSE
+  default -> idle  held until 2026-11-02T15:10:00+01:00`
+	if got != wantTrace {
+		t.Errorf("default:\n%s\nwant:\n%s", got, wantTrace)
+	}
+
+	// Not held: the format is unchanged.
+	_, res = engine.Step(c, s, h0.Add(10*time.Minute), want("high"))
+	if got := engine.FormatTrace(res.Traces[0]); !strings.HasSuffix(got, "-> TRUE   <- decides") {
+		t.Errorf("released:\n%s", got)
 	}
 }

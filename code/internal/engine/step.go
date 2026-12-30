@@ -262,6 +262,7 @@ func Step(c *Compiled, state State, now time.Time, trigger Trigger) (State, Resu
 			}
 			tr.Policies = append(tr.Policies, pt)
 		}
+		tr.Requested = desired
 		if cur.commanded != "" && desired != cur.commanded {
 			// AD-8: the minimum duration of the commanded state holds its change.
 			held, _ := o.state(cur.commanded)
