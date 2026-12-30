@@ -3,6 +3,8 @@ package rules
 import (
 	"testing"
 	"time"
+
+	"github.com/hagnerk/events2mqtt/code/internal/engine"
 )
 
 func TestDocumentedValueExample(t *testing.T) {
@@ -13,6 +15,50 @@ func TestDocumentedValueExample(t *testing.T) {
 	for _, o := range c.Outputs() {
 		if o.Value == "" {
 			t.Errorf("%s is not a value output", o.Name)
+		}
+	}
+}
+
+// The messages of the documented fallback: silence of the thermometer, return,
+// reconnection.
+func TestDocumentedSensorFallback(t *testing.T) {
+	c, err := Load("../../../docs/functional/sensor-fallback.yml", time.UTC, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const (
+		local  = `{"temperature_sensor_select":"local_temperature"}`
+		remote = `{"temperature_sensor_select":"remote_temperature"}`
+	)
+	availability := func(state string) engine.Message {
+		return engine.Message{Topic: "zigbee2mqtt/thermometer_living_room/availability", Payload: []byte(`{"state":"` + state + `"}`)}
+	}
+	report := func(sensor string) engine.Message {
+		return engine.Message{Topic: "zigbee2mqtt/trv_living_room", Payload: []byte(`{"temperature_sensor_select":"` + sensor + `"}`)}
+	}
+	s, _ := engine.Restore(c, engine.Snapshot{})
+	now := time.Date(2026, 11, 2, 12, 0, 0, 0, time.UTC)
+	for i, step := range []struct {
+		trigger engine.Trigger
+		want    string
+	}{
+		{engine.Reconnect{}, local},
+		{availability("online"), remote},
+		{report("remote_temperature"), ""},
+		{report("local_temperature"), remote},
+		{report("remote_source_offline"), ""},
+		{availability("offline"), local},
+		{availability("online"), remote},
+		{engine.Reconnect{}, remote},
+	} {
+		var res engine.Result
+		s, res = engine.Step(c, s, now, step.trigger)
+		got := ""
+		for _, p := range res.Publications {
+			got += string(p.Payload)
+		}
+		if got != step.want {
+			t.Errorf("step %d: published %q, want %q", i, got, step.want)
 		}
 	}
 }

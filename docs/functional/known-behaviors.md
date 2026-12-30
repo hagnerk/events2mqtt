@@ -28,11 +28,13 @@ Before its first value, an input is `nil`, and every comparison with it is false
 
 ## Manual change on an observed actuator
 
-When an output is linked through `observed`, the engine cannot tell a lost command from someone pressing the device's own button. In both cases it publishes its last command again as soon as the device reports a different state. A manual override must therefore bypass the relay physically.
+When an output is linked through `observed`, the engine cannot tell a lost command from someone pressing the device's own button. In both cases it publishes its last command again, whole, as soon as the device reports a value that differs from the one of the commanded state. A manual override must therefore bypass the relay physically.
+
+States that share the value being compared cannot be told apart: with `high: {state: ON, brightness: 254}` and `soft: {state: ON, brightness: 20}`, a report `ON` matches both, and the brightness is not compared. A reported value that the input does not list in `values` is ignored with a warning, and sends nothing.
 
 ## Silent sensor behind a value output
 
-A [value output](configuration.md#value-outputs) knows the last reading of its sensor, not its age. When a thermometer goes silent, its last temperature stays the value: it is sent again on reconnection, after a restart and, with `refresh`, at each period, so a thermostatic valve keeps regulating on it. There is no fallback in this version.
+A [value output](configuration.md#value-outputs) knows the last reading of its sensor, not its age. When a thermometer goes silent, its last temperature stays the value: it is sent again on reconnection, after a restart and, with `refresh`, at each period, so a thermostatic valve keeps regulating on it. To switch the valve back to its internal sensor, add a state output driven by the availability of the thermometer ([sensor-fallback.yml](sensor-fallback.yml), and [Silent sensors](configuration.md#silent-sensors)). A silent sensor is only detected as late as Zigbee2MQTT declares it offline, and the value output keeps sending the last temperature meanwhile.
 
 ## Refresh after a restart
 

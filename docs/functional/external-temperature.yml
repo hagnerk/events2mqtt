@@ -1,6 +1,7 @@
 # Value outputs: copy room temperatures to Sonoff TRVZB thermostatic valves, so
-# that they regulate on a remote sensor instead of their own. Select the external
-# sensor once on each valve (temperature_sensor_select: external).
+# that they regulate on a remote sensor instead of their own. The valve has to use
+# it (temperature_sensor_select: remote_temperature): sensor-fallback.yml selects
+# it, and goes back to the internal sensor when the thermometer goes silent.
 inputs:
   thermo_living_room_1:
     topic: zigbee2mqtt/thermometer_living_room_1
