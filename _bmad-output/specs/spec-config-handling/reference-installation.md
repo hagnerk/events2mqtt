@@ -33,8 +33,8 @@ policies:
 
 - `heat_demand` uses `any(...)` over the three valves, so one valve is enough.
 - `home_presence` is `since(any_motion, true) < duration("30m")`, where `any_motion` is `any(...)` over the three motion sensors.
-- `min_on` and `min_off` are both 5 minutes.
-- `frost_risk` uses `any(...)` over the three valves' `local_temperature < 7`. It has no hysteresis, so `min_on` and `min_off` are the only guard against cycling around the threshold.
+- `min_duration` gives both `ON` and `OFF` 5 minutes.
+- `frost_risk` uses `any(...)` over the three valves' `local_temperature < 7`. It has no hysteresis, so `min_duration` is the only guard against cycling around the threshold.
 
 ## Lamps 1, 2 and 4
 

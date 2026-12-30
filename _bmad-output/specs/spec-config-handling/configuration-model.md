@@ -32,7 +32,7 @@ inputs:
   
   `any(...)` is therefore true as soon as one valve reports `heat`, and `all(...)` stays false until every operand is true. An expression may test `== nil` explicitly. For example, `trv_office == "heat" || trv_office == nil` treats a silent valve as requesting heat.
 
-An input can also report an actuator's own state. Link it to the output with `observed: <input name>`; the input must be a string with `values` including `ON` and `OFF`. When that input reports a state different from the last command, the engine publishes the command again, once per report and without waiting for `min_on`/`min_off` (CAP-6).
+An input can also report an actuator's own state. Link it to the output with `observed: <input name>`; the input is a string or a bool; a number is refused, since a device that rounds it would be sent the command again on every report. The engine compares its report with the value that the last commanded state has under the key named like the input's `field`. When they differ, it publishes the whole command again, once per report and without waiting for `min_duration` (CAP-6). Every state has this key, with the input's type; the values are not all equal, and the input's `values`, when declared, include all of them.
 
 ## Derived states (`derived`) — CAP-3
 
@@ -118,6 +118,12 @@ outputs:
   boiler:
     topic: zigbee2mqtt/boiler_relay/set
     default: OFF
+    states:
+      ON: {state: ON}
+      OFF: {state: OFF}
+    min_duration:
+      ON: 5m
+      OFF: 5m
     policies:
       - name: night-cutoff
         when: cutoff_window
@@ -129,6 +135,9 @@ outputs:
   kitchen_lamp_1:
     topic: zigbee2mqtt/kitchen_lamp_1/set
     default: OFF
+    states:
+      ON: {state: ON}
+      OFF: {state: OFF}
     policies:
       - name: level
         when: kitchen_level in ["low", "high"]
@@ -137,15 +146,39 @@ outputs:
   kitchen_lamp_2:
     topic: zigbee2mqtt/kitchen_lamp_2/set
     default: OFF
+    states:
+      ON: {state: ON}
+      OFF: {state: OFF}
     policies:
       - name: level-high
         when: kitchen_level == "high"
         state: ON
 ```
 
-`min_on` and `min_off` are duration settings on the output (`min_on: 5m`).
+A state output declares its states in `states`, which is required: at least two, each a name and the JSON object to send. `default` and the `state` of the policies name one of them.
 
-The engine publishes `{"state":"ON"}` or `{"state":"OFF"}`, the format Zigbee2MQTT expects on `<device>/set`. `state: ON` and `default: OFF` are shorthand for `{state: ON}` and `{state: OFF}`. Later versions may publish objects with more fields (`{state: ON, brightness: 80}`), compared field by field against the observed state. Zigbee2MQTT is the device abstraction, so the engine has no per-device-type logic.
+```yaml
+outputs:
+  trv_sensor:
+    topic: zigbee2mqtt/trv/set
+    default: local
+    observed: trv_sensor_state      # optional, field: temperature_sensor_select
+    states:
+      local: {temperature_sensor_select: local_temperature}
+      remote: {temperature_sensor_select: remote_temperature}
+    policies:
+      - name: thermometer-online
+        when: thermo_availability == "online"
+        state: remote
+```
+
+- A state name follows the rule of the item names. `none` is refused, since `explain` and `status` use it for "no command yet".
+- A payload has at least one key. A value is a string, a boolean or a finite number; `null`, lists and nested objects are refused. `{state: ON}` is the string `"ON"`.
+- The payload is encoded once, at load, with its keys in alphabetical order: `{state: ON}` is sent as `{"state":"ON"}`, the format Zigbee2MQTT expects on `<device>/set`. Zigbee2MQTT is the device abstraction, so the engine has no per-device-type logic.
+- `min_duration` is optional. It maps names of declared states to Go durations greater than 0 (`min_duration: {heating: 10m, idle: 15m}`); a state that is not listed has none. A change is held while the commanded state has lasted less than its minimum duration, whatever the requested state, and the state requested at the end of the hold then applies.
+- `explain`, `status` and the change log show the name of the state, and the state file holds it.
+
+This replaces the v1 syntax, without `states`, which is no longer read.
 
 ### Value outputs
 
@@ -160,7 +193,7 @@ outputs:
     refresh: 30m                         # optional
 ```
 
-- `value` and `field` are both required. `value` is a bare name, never an expression. `default`, `policies`, `min_on`, `min_off` and `observed` are refused with them, and `field` and `refresh` are refused without `value`.
+- `value` and `field` are both required. `value` is a bare name, never an expression. `states`, `default`, `policies`, `min_duration` and `observed` are refused with them, and `field` and `refresh` are refused without `value`.
 - The payload is a JSON object with the single key `field`. The number is sent unrounded.
 - It is published when it differs from the last number published, on reconnection, and when `refresh` has elapsed since the last publication. `refresh` is a reported deadline, not a periodic tick.
 - `refresh` is at least 1 minute, longer than a full retry cycle, so that the final error of an unacknowledged command (CAP-6) is reached.
@@ -256,7 +289,13 @@ boiler = OFF (current: OFF)
 - **"current"** is the state last commanded.
 - **Values:** every policy is evaluated for the trace and shows `TRUE` or `FALSE`.
 - **Deciding policy:** marked `<- decides`. Policies after it are marked `(ignored)`. When `default` decides, no policy carries the marker.
-- **Holds:** a decision held back by `min_on`/`min_off` adds `held until <instant>` after `<- decides`.
+- **Holds:** a decision held back by `min_duration` shows the requested state. When a policy decides, its marker becomes `<- decides <state>, held until <instant>`. When `default` decides, a last line `default -> <state>  held until <instant>` is added. The header shows the held state:
+
+  ```
+  fan = low (current: low)
+    [1] humid     humidity > 70   -> TRUE   <- decides high, held until 2026-12-30T15:06:00+01:00
+    [2] presence  motion          -> TRUE   (ignored)
+  ```
 - **Header:** `explain` and `status` show the effective time zone.
 - **Exit codes:** commands exit 0 on success, 1 on a validation or runtime error, and 2 on a usage error.
 

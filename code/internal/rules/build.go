@@ -605,19 +605,15 @@ func (b *builder) buildOutputs(schema engine.Schema, derivedNames map[string]boo
 				ok = false
 			}
 		}
+		states, sok := b.buildStates(o, path)
+		def.States = states
+		ok = ok && sok
+		ok = b.buildMinDuration(o, path, def.States) && ok
 		if b.required(o.head, path, o.def, "default") {
-			if o.def.v != "ON" && o.def.v != "OFF" {
-				b.errorf(o.file, o.def.line, path, "key \"default\": %q is not ON or OFF", o.def.v)
-				ok = false
-			}
+			ok = b.checkStateName(o, path, "default", o.def) && ok
 		} else {
 			ok = false
 		}
-		var dok bool
-		def.MinOn, dok = b.duration(o.head, path, "min_on", o.minOn)
-		ok = ok && dok
-		def.MinOff, dok = b.duration(o.head, path, "min_off", o.minOff)
-		ok = ok && dok
 		if o.observed.set {
 			ok = b.checkObserved(o, path, inputs) && ok
 		}
@@ -639,10 +635,7 @@ func (b *builder) buildOutputs(schema engine.Schema, derivedNames map[string]boo
 				names[p.name.v] = true
 			}
 			if b.required(h, ppath, p.state, "state") {
-				if p.state.v != "ON" && p.state.v != "OFF" {
-					b.errorf(o.file, p.state.line, ppath, "key \"state\": %q is not ON or OFF", p.state.v)
-					pok = false
-				}
+				pok = b.checkStateName(o, ppath, "state", p.state) && pok
 			} else {
 				pok = false
 			}
@@ -660,6 +653,78 @@ func (b *builder) buildOutputs(schema engine.Schema, derivedNames map[string]boo
 	return out
 }
 
+// buildStates validates the states of a state output, in declaration order.
+func (b *builder) buildStates(o *rawOutput, path string) ([]engine.StateDef, bool) {
+	s := o.states
+	switch {
+	case !s.set:
+		b.errorf(o.file, o.line, path, "missing key \"states\"")
+		return nil, false
+	case !s.mapping:
+		return nil, false
+	}
+	ok := !s.bad
+	if len(s.items) < 2 {
+		b.errorf(o.file, s.line, path, "key \"states\" needs at least two states")
+		ok = false
+	}
+	var out []engine.StateDef
+	for _, st := range s.items {
+		name := st.name.v
+		msg := nameProblem(name)
+		if name == noState {
+			msg = fmt.Sprintf("invalid name %q: it is reserved for an output with no command yet", name)
+		}
+		if msg != "" {
+			b.errorf(o.file, st.name.line, path, "key \"states\": %s", msg)
+			ok = false
+		}
+		out = append(out, engine.StateDef{Name: name, Values: st.values, Payload: st.payload})
+	}
+	return out, ok
+}
+
+// stateNames lists the names written under states, valid or not.
+func stateNames(o *rawOutput) []string {
+	names := make([]string, len(o.states.items))
+	for i, st := range o.states.items {
+		names[i] = st.name.v
+	}
+	return names
+}
+
+// checkStateName checks that s names a declared state. It says nothing when
+// states is missing or is not a mapping: that is already reported.
+func (b *builder) checkStateName(o *rawOutput, path, key string, s scalar) bool {
+	names := stateNames(o)
+	if !o.states.mapping || slices.Contains(names, s.v) {
+		return true
+	}
+	b.errorf(o.file, s.line, path, "key %q: %q is not a declared state (%s)", key, s.v, strings.Join(names, ", "))
+	return false
+}
+
+// buildMinDuration checks that min_duration gives a duration to declared states
+// only, and sets it on the states of defs.
+func (b *builder) buildMinDuration(o *rawOutput, path string, defs []engine.StateDef) bool {
+	ok := !o.minDuration.bad
+	for _, it := range o.minDuration.items {
+		declared := b.checkStateName(o, path, "min_duration", scalar{v: it.state, line: it.value.line})
+		d, dok := b.duration(o.head, path+`, key "min_duration"`, it.state, it.value)
+		ok = ok && declared && dok
+		for i := range defs {
+			if defs[i].Name == it.state {
+				defs[i].MinDuration = d
+			}
+		}
+	}
+	return ok
+}
+
+// noState is what explain and status show before the first command, so no
+// state may take this name.
+const noState = "none"
+
 // minRefresh is longer than a full retry cycle of a command, so that a refresh
 // does not restart the count before the final error is reached.
 const minRefresh = time.Minute
@@ -672,7 +737,7 @@ func (b *builder) buildValueOutput(o *rawOutput, path string, schema engine.Sche
 	for _, k := range []struct {
 		key string
 		s   scalar
-	}{{"default", o.def}, {"policies", o.policiesKey}, {"min_on", o.minOn}, {"min_off", o.minOff}, {"observed", o.observed}} {
+	}{{"states", scalar{line: o.states.line, set: o.states.set}}, {"default", o.def}, {"policies", o.policiesKey}, {"min_duration", scalar{line: o.minDuration.line, set: o.minDuration.set}}, {"observed", o.observed}} {
 		if k.s.set {
 			b.errorf(o.file, k.s.line, path, "key %q is not allowed with \"value\"", k.key)
 			ok = false
@@ -715,8 +780,10 @@ func (b *builder) checkValue(o *rawOutput, path string, schema engine.Schema) bo
 	return false
 }
 
-// checkObserved checks that observed names a string input reporting ON and
-// OFF.
+// checkObserved checks that the reports of the input named by observed can be
+// compared with the states: the input is a string or a bool, the key named like
+// its field is in every state, with the input's type and values that are not
+// all equal, and the declared values of the input include them all.
 func (b *builder) checkObserved(o *rawOutput, path string, inputs map[string]engine.InputDef) bool {
 	name := o.observed.v
 	in, found := inputs[name]
@@ -725,12 +792,57 @@ func (b *builder) checkObserved(o *rawOutput, path string, inputs map[string]eng
 		return false
 	case !found:
 		b.errorf(o.file, o.observed.line, path, "key \"observed\": %q is not a declared input", name)
-	case in.Kind != engine.KindString:
-		b.errorf(o.file, o.observed.line, path, "key \"observed\": input %q must be a string, found %s", name, in.Kind)
-	case !slices.Contains(in.Values, "ON") || !slices.Contains(in.Values, "OFF"):
-		b.errorf(o.file, o.observed.line, path, "key \"observed\": the values of input %q must include ON and OFF", name)
-	default:
-		return true
+		return false
+	case in.Kind == engine.KindNumber:
+		// A device that rounds the number would never report the one commanded,
+		// and would be sent the command again on every report.
+		b.errorf(o.file, o.observed.line, path, "key \"observed\": input %q must be a string or a bool, found %s", name, in.Kind)
+		return false
 	}
-	return false
+	ok := true
+	report := func(line int, format string, args ...any) {
+		b.errorf(o.file, line, path, "key \"observed\": "+format, args...)
+		ok = false
+	}
+	// A state that could not be decoded is already reported and left out; the
+	// values are only compared with each other when none is.
+	var values []any
+	complete := true
+	for _, st := range o.states.items {
+		if st.bad {
+			complete = false
+			continue
+		}
+		value, has := st.values[in.Field]
+		switch {
+		case !has:
+			report(st.name.line, "state %q has no key %q, the field of input %q", st.name.v, in.Field, name)
+			complete = false
+		case valueKind(value) != in.Kind:
+			report(st.name.line, "state %q: key %q is a %s, but input %q is a %s", st.name.v, in.Field, valueKind(value), name, in.Kind)
+			complete = false
+		default:
+			values = append(values, value)
+			if s, isString := value.(string); isString && len(in.Values) > 0 && !slices.Contains(in.Values, s) {
+				report(st.name.line, "state %q: %q is not one of the values of input %q (%s)", st.name.v, s, name, strings.Join(in.Values, ", "))
+			}
+		}
+	}
+	// A state dropped at decoding, such as a duplicate, may be the one that
+	// differs.
+	if complete && !o.states.bad && len(values) > 1 && !slices.ContainsFunc(values, func(v any) bool { return v != values[0] }) {
+		report(o.observed.line, "every state has the same %q, so input %q cannot tell them apart", in.Field, name)
+	}
+	return ok
+}
+
+// valueKind is the kind of a payload value.
+func valueKind(v any) engine.Kind {
+	switch v.(type) {
+	case bool:
+		return engine.KindBool
+	case float64:
+		return engine.KindNumber
+	}
+	return engine.KindString
 }

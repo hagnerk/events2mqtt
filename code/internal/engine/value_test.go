@@ -18,7 +18,7 @@ outputs:
   one: {topic: t/one/set, value: a, field: external_temperature_input}
   mean: {topic: t/mean/set, value: avg, field: temp}
   quot: {topic: t/quot/set, value: ratio, field: q}
-  lamp: {topic: t/lamp/set, default: OFF}
+  lamp: {topic: t/lamp/set, states: {ON: {state: ON}, OFF: {state: OFF}}, default: OFF}
 `
 
 // sent lists the publications of one output as "payload reason".

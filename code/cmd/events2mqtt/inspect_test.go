@@ -41,8 +41,11 @@ latches:
 outputs:
   lamp:
     topic: z/lamp/set
+    states:
+      ON: {state: ON}
+      OFF: {state: OFF}
     default: OFF
-    min_on: 10m
+    min_duration: {ON: 10m}
     policies:
       - {name: recent-motion, when: recent, state: ON}
       - {name: switch, when: 'level == "on"', state: ON}
@@ -220,7 +223,7 @@ func TestExplainShowsHold(t *testing.T) {
 	z := paris(t)
 	now := time.Date(2026, 10, 18, 12, 0, 0, 0, z)
 	e := newInspectEnv(t, now)
-	// Commanded ON a minute ago and motion is long gone: min_on holds it.
+	// Commanded ON a minute ago and motion is long gone: the duration of ON holds it.
 	e.save(t, z, engine.Snapshot{
 		Inputs:  map[string]engine.Entry{"pir": {Value: false, ChangedAt: now.Add(-time.Hour)}},
 		Outputs: map[string]engine.Entry{"lamp": {Value: "ON", ChangedAt: now.Add(-time.Minute)}},
@@ -229,6 +232,61 @@ func TestExplainShowsHold(t *testing.T) {
 	r := e.run(t, "explain", "lamp")
 	if r.code != exitOK || !strings.Contains(r.stdout, "held until 2026-10-18T12:09:00+02:00") {
 		t.Errorf("code=%d stdout:\n%s", r.code, r.stdout)
+	}
+}
+
+// With more than two states, explain names the requested state, whether a
+// policy or default decides.
+func TestExplainShowsRequestedState(t *testing.T) {
+	z := paris(t)
+	now := time.Date(2026, 12, 30, 15, 0, 0, 0, z)
+	const fan = `inputs:
+  humidity: {topic: z/h, field: humidity, type: number}
+  motion: {topic: z/m, field: occupancy, type: bool}
+outputs:
+  fan:
+    topic: z/fan/set
+    states: {off: {speed: off}, low: {speed: low}, high: {speed: high}}
+    default: off
+    min_duration: {low: 10m}
+    policies:
+      - {name: humid, when: humidity > 70, state: high}
+      - {name: presence, when: motion, state: low}
+`
+	for _, tc := range []struct {
+		name     string
+		humidity float64
+		motion   bool
+		want     string
+	}{
+		{"policy", 80, true, `fan = low (current: low)
+  [1] humid     humidity > 70   -> TRUE   <- decides high, held until 2026-12-30T15:06:00+01:00
+  [2] presence  motion          -> TRUE   (ignored)
+`},
+		{"default", 50, false, `fan = low (current: low)
+  [1] humid     humidity > 70   -> FALSE
+  [2] presence  motion          -> FALSE
+  default -> off  held until 2026-12-30T15:06:00+01:00
+`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newInspectEnv(t, now)
+			if err := os.WriteFile(e.env[config.EnvConfig], []byte(fan), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			e.save(t, z, engine.Snapshot{
+				Inputs: map[string]engine.Entry{
+					"humidity": {Value: tc.humidity, ChangedAt: now.Add(-time.Hour)},
+					"motion":   {Value: tc.motion, ChangedAt: now.Add(-time.Hour)},
+				},
+				Outputs: map[string]engine.Entry{"fan": {Value: "low", ChangedAt: now.Add(-4 * time.Minute)}},
+			})
+			r := e.run(t, "explain", "fan")
+			want := "time zone: Europe/Paris\nas of: 2026-12-30T15:00:00+01:00\n" + tc.want
+			if r.code != exitOK || r.stdout != want || r.stderr != "" {
+				t.Errorf("code=%d stderr=%q stdout:\n%s\nwant:\n%s", r.code, r.stderr, r.stdout, want)
+			}
+		})
 	}
 }
 
@@ -305,5 +363,42 @@ outputs:
 `
 	if r.code != exitOK || !strings.HasSuffix(r.stdout, want) || r.stderr != "" {
 		t.Errorf("code=%d stderr=%q stdout:\n%s", r.code, r.stderr, r.stdout)
+	}
+}
+
+// A state is shown by its name, not by its payload.
+func TestStatusAndExplainShowANamedState(t *testing.T) {
+	z := paris(t)
+	now := time.Date(2026, 10, 18, 12, 0, 0, 0, z)
+	e := newInspectEnv(t, now)
+	if err := os.WriteFile(e.env[config.EnvConfig], []byte(`inputs:
+  mode: {topic: z/mode, field: mode, type: string}
+outputs:
+  sensor:
+    topic: z/trv/set
+    default: local
+    states:
+      local: {temperature_sensor_select: local_temperature}
+      remote: {temperature_sensor_select: remote_temperature}
+    policies:
+      - {name: online, when: mode == "online", state: remote}
+`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	e.save(t, z, engine.Snapshot{
+		Inputs:  map[string]engine.Entry{"mode": {Value: "online", ChangedAt: now.Add(-time.Minute)}},
+		Outputs: map[string]engine.Entry{"sensor": {Value: "local", ChangedAt: now.Add(-time.Minute)}},
+	})
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"status"}, "\n  sensor = local (changed 2026-10-18T11:59:00+02:00)\n"},
+		{[]string{"explain", "sensor"}, "\nsensor = remote (current: local)\n"},
+	} {
+		r := e.run(t, tc.args...)
+		if r.code != exitOK || r.stderr != "" || !strings.Contains(r.stdout, tc.want) || strings.Contains(r.stdout, "temperature") {
+			t.Errorf("%v: code=%d stderr=%q stdout:\n%s", tc.args, r.code, r.stderr, r.stdout)
+		}
 	}
 }

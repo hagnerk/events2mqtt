@@ -19,6 +19,9 @@ derived:
 outputs:
   boiler:
     topic: t/boiler/set
+    states:
+      ON: {state: ON}
+      OFF: {state: OFF}
     default: OFF
     policies:
       - {name: present, when: presence, state: ON}
@@ -88,7 +91,7 @@ func TestNonFiniteDerivedDoesNotBlockTheSave(t *testing.T) {
 derived:
   r: a / 0
 outputs:
-  o: {topic: t/o, default: OFF}
+  o: {topic: t/o, states: {ON: {state: ON}, OFF: {state: OFF}}, default: OFF}
 `
 	if err := os.WriteFile(cfg, []byte(rulesText), 0o600); err != nil {
 		t.Fatal(err)

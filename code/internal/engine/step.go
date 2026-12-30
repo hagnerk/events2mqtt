@@ -41,10 +41,10 @@ func (Inspect) trigger()   {}
 type Publication struct {
 	Output string
 	Topic  string
-	// State is "ON" or "OFF", or the number sent by a value output.
+	// State is the name of the state, or the number sent by a value output.
 	State string
-	// Payload is exactly {"state":"ON"} or {"state":"OFF"}; for a value output
-	// it is a JSON object with the single key of the output's field.
+	// Payload is the JSON object of the state; for a value output it has the
+	// single key of the output's field.
 	Payload []byte
 	// Reason is "changed", "observed", "reconnect" or "refresh".
 	Reason string
@@ -169,6 +169,11 @@ func Step(c *Compiled, state State, now time.Time, trigger Trigger) (State, Resu
 	}
 
 	// 4 and 5. Outputs and publications.
+	// observed compares the key of a state named like the input's field.
+	fields := map[string]string{}
+	for _, in := range c.inputs {
+		fields[in.Name] = in.Field
+	}
 	_, reconnect := trigger.(Reconnect)
 	for _, o := range c.outputs {
 		cur := work.outputs[o.Name]
@@ -257,13 +262,11 @@ func Step(c *Compiled, state State, now time.Time, trigger Trigger) (State, Resu
 			}
 			tr.Policies = append(tr.Policies, pt)
 		}
+		tr.Requested = desired
 		if cur.commanded != "" && desired != cur.commanded {
-			// AD-8: min_on / min_off hold a change of the commanded state.
-			min := o.MinOff
-			if cur.commanded == "ON" {
-				min = o.MinOn
-			}
-			if until := cur.changedAt.Add(min); min > 0 && now.Before(until) {
+			// AD-8: the minimum duration of the commanded state holds its change.
+			held, _ := o.state(cur.commanded)
+			if until := cur.changedAt.Add(held.MinDuration); held.MinDuration > 0 && now.Before(until) {
 				desired = cur.commanded
 				ctx.report(until)
 				tr.HeldUntil = until
@@ -278,11 +281,14 @@ func Step(c *Compiled, state State, now time.Time, trigger Trigger) (State, Resu
 		if inspect {
 			continue
 		}
+		// An output with no command yet publishes because it differs from
+		// desired, so observed is only compared with a commanded state.
+		commanded, _ := o.state(cur.commanded)
 		reason := ""
 		switch {
 		case cur.commanded != desired:
 			reason = "changed"
-		case o.Observed != "" && reported[o.Observed] && work.inputs[o.Observed].Value != cur.commanded:
+		case o.Observed != "" && reported[o.Observed] && work.inputs[o.Observed].Value != commanded.Values[fields[o.Observed]]:
 			reason = "observed"
 		case reconnect:
 			reason = "reconnect"
@@ -298,11 +304,14 @@ func Step(c *Compiled, state State, now time.Time, trigger Trigger) (State, Resu
 			next.changedAt = now
 		}
 		work.outputs[o.Name] = next
+		// next.commanded is declared: rules checks default and the policies,
+		// and Restore drops any other saved state.
+		st, _ := o.state(next.commanded)
 		res.Publications = append(res.Publications, Publication{
 			Output:  o.Name,
 			Topic:   o.Topic,
 			State:   next.commanded,
-			Payload: []byte(`{"state":"` + next.commanded + `"}`),
+			Payload: slices.Clone(st.Payload),
 			Reason:  reason,
 		})
 	}

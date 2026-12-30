@@ -46,14 +46,20 @@ latches:
 outputs:
   boiler:
     topic: t/boiler/set
+    states:
+      ON: {state: ON}
+      OFF: {state: OFF}
     default: OFF
-    min_on: 5m
+    min_duration: {ON: 5m}
     policies:
       - name: demand
         when: valve == "heat"
         state: ON
   light:
     topic: t/light/set
+    states:
+      ON: {state: ON}
+      OFF: {state: OFF}
     default: OFF
     policies:
       - name: switch
@@ -347,7 +353,7 @@ func TestDeadlineReleasesAHold(t *testing.T) {
 	h.expect(boilerOff, lightOff)
 	h.client.deliver("t/valve", `{"state":"heat"}`, false)
 	h.expect(boilerOn)
-	h.client.deliver("t/valve", `{"state":"idle"}`, false) // held for min_on
+	h.client.deliver("t/valve", `{"state":"idle"}`, false) // held by the duration of ON
 	want := start.Add(5 * time.Minute)
 	waitFor(t, "the hold deadline", func() bool {
 		at, ok := h.clock.NextDeadline()
@@ -890,6 +896,51 @@ outputs:
 	changes := changeLines(logs)
 	if len(changes) != 1 || !strings.Contains(changes[0], "output=valve state=22.4") ||
 		!strings.Contains(changes[0], `22.4 (current: none)\n  value: temp`) {
+		t.Errorf("change lines = %q", changes)
+	}
+}
+
+// A retry sends the payload of the named state again.
+func TestRetryOfANamedState(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "rules.yaml")
+	if err := os.WriteFile(path, []byte(`
+inputs:
+  mode: {topic: t/mode, field: mode, type: string}
+outputs:
+  lamp:
+    topic: t/lamp/set
+    default: dim
+    states:
+      dim: {state: ON, brightness: 20}
+      high: {state: ON, brightness: 254}
+      dark: {state: OFF}
+    policies:
+      - {name: bright, when: mode == "read", state: high}
+      - {name: night, when: mode == "sleep", state: dark}
+`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c, err := rules.Load(path, time.UTC, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := run(t, options{compiled: c})
+	h.expect(pub{"t/lamp/set", `{"brightness":20,"state":"ON"}`})
+	h.nextDone()(nil)
+	h.client.deliver("t/mode", `{"mode":"read"}`, false)
+	high := pub{"t/lamp/set", `{"brightness":254,"state":"ON"}`}
+	h.expect(high)
+	h.nextDone()(errors.New("timeout"))
+	h.waitDeadline(2 * time.Second)
+	h.clock.Advance(2 * time.Second)
+	h.expect(high)
+	h.nextDone()(nil)
+	if err := h.stop(); err != nil {
+		t.Fatal(err)
+	}
+	changes := changeLines(h.logs.String())
+	if len(changes) != 2 || !strings.Contains(changes[0], "output=lamp state=dim") ||
+		!strings.Contains(changes[1], "output=lamp state=high") || !strings.Contains(changes[1], "lamp = high (current: dim)") {
 		t.Errorf("change lines = %q", changes)
 	}
 }

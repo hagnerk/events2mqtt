@@ -14,7 +14,7 @@ derived:
 latches:
   l: {values: [a, b], initial: a}
 outputs:
-  other: {topic: t/o, default: OFF}
+  other: {topic: t/o, states: {ON: {state: ON}, OFF: {state: OFF}}, default: OFF}
 `
 
 func TestValueOutputAccepted(t *testing.T) {
@@ -39,10 +39,10 @@ func TestValueOutputAccepted(t *testing.T) {
 func TestValueOutputRefusals(t *testing.T) {
 	const p = `f.yaml:11: output "v": `
 	for _, tc := range []struct{ name, keys, want string }{
+		{"states", "value: temp, field: f, states: {}", `key "states" is not allowed with "value"`},
 		{"default", "value: temp, field: f, default: OFF", `key "default" is not allowed with "value"`},
 		{"policies", "value: temp, field: f, policies: []", `key "policies" is not allowed with "value"`},
-		{"min_on", "value: temp, field: f, min_on: 5m", `key "min_on" is not allowed with "value"`},
-		{"min_off", "value: temp, field: f, min_off: 5m", `key "min_off" is not allowed with "value"`},
+		{"min_duration", "value: temp, field: f, min_duration: {ON: 5m}", `key "min_duration" is not allowed with "value"`},
 		{"observed", "value: temp, field: f, observed: mode", `key "observed" is not allowed with "value"`},
 		{"missing field", "value: temp", `missing key "field"`},
 		{"empty field", `value: temp, field: ""`, `key "field" must not be empty`},
@@ -66,7 +66,7 @@ func TestValueOutputRefusals(t *testing.T) {
 
 func TestValueKeysNeedValue(t *testing.T) {
 	for _, key := range []string{"field: f", "refresh: 30m"} {
-		_, errs := load(t, valueHead+"  v: {topic: t/v, default: OFF, "+key+"}\n", nil)
+		_, errs := load(t, valueHead+"  v: {topic: t/v, states: {ON: {state: ON}, OFF: {state: OFF}}, default: OFF, "+key+"}\n", nil)
 		name := key[:len(key)-len(": f")]
 		if key == "refresh: 30m" {
 			name = "refresh"
