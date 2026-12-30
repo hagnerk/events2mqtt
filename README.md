@@ -2,23 +2,30 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow)](LICENSE)
 
-A headless rule engine for MQTT. It reads device messages (typically from Zigbee2MQTT), computes the desired state of every actuator from the current inputs and the time of day, and publishes a command only when that state changes. Rules are written in YAML; every operation is available from the CLI.
+A headless rule engine for MQTT. It reads device messages (typically from Zigbee2MQTT), computes the desired state of every actuator from the current inputs and the time of day, and publishes a command only when that state changes. A state has a name and the JSON object to send, both chosen in the rules. It can also copy or compute a number, such as a room temperature, and send it to a device. Rules are written in YAML; every operation is available from the CLI.
 
 The documentation is in [docs](docs):
 
 - To write rules and run the service:
-  - [configuration.md](docs/functional/configuration.md): the rule model (inputs, derived states, latches, outputs), `conf.d/`, errors, time deadlines.
+  - [configuration.md](docs/functional/configuration.md): the rule model (inputs, derived states, latches, state and value outputs), `conf.d/`, errors, time deadlines.
   - [expressions.md](docs/functional/expressions.md): the expression language and its functions.
   - [commands.md](docs/functional/commands.md): the details of each command, reconnection, the state file, dry run and exit codes.
   - [settings.md](docs/functional/settings.md): the environment variables and the time zone.
   - [known-behaviors.md](docs/functional/known-behaviors.md): behaviors that follow from the model and are worth knowing.
   - [example.yml](docs/functional/example.yml): a complete reference configuration.
+  - [external-temperature.yml](docs/functional/external-temperature.yml): value outputs, to regulate thermostatic valves on a remote thermometer.
+  - [sensor-fallback.yml](docs/functional/sensor-fallback.yml): named states, to switch a valve back to its internal sensor when the thermometer goes silent.
 - To work on the project:
   - [setup.md](docs/dev/setup.md): the Git hooks, the development containers and the GitHub App.
+  - [ticket-workflow.md](docs/dev/ticket-workflow.md): how a ticket goes from the discussion to the pull request.
   - [git-workflow.md](docs/dev/git-workflow.md): which branch to start from, and where to merge it.
   - [testing.md](docs/dev/testing.md): how to run the tests.
   - [releases.md](docs/dev/releases.md): how a release is published.
   - [preliminary_study.md](docs/dev/preliminary_study.md): the design study.
+
+## Upgrading from v1
+
+Version 2.0.0 changes the syntax of the state outputs: a v1 configuration is refused until each of them declares its `states`. See [Converting a v1 configuration](docs/functional/configuration.md#converting-a-v1-configuration).
 
 ## Installation
 

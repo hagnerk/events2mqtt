@@ -8,7 +8,7 @@ A switch modelled as a latch holds its value after the button is released. If a 
 
 ## Service restart
 
-The state file (`EVENTS2MQTT_STATE_FILE`) is restored at startup, as if the service had never stopped: latch values, input values, `since` instants, and `min_on`/`min_off` counters all carry on. A latch whose `reset_after` elapsed during the downtime comes back reset.
+The state file (`EVENTS2MQTT_STATE_FILE`) is restored at startup, as if the service had never stopped: latch values, input values, `since` instants, and minimum durations of states (`min_duration`) all carry on. A latch whose `reset_after` elapsed during the downtime comes back reset.
 
 Without a state file, as on a first start or after the file is lost, inputs are `nil` and latches are at their `initial` value, so every switch reads its initial value. `since(x, true)` is infinite until `x` first becomes true.
 
@@ -28,11 +28,27 @@ Before its first value, an input is `nil`, and every comparison with it is false
 
 ## Manual change on an observed actuator
 
-When an output is linked through `observed`, the engine cannot tell a lost command from someone pressing the device's own button. In both cases it publishes its last command again as soon as the device reports a different state. A manual override must therefore bypass the relay physically.
+When an output is linked through `observed`, the engine cannot tell a lost command from someone pressing the device's own button. In both cases it publishes its last command again, whole, as soon as the device reports a value that differs from the one of the commanded state. A manual override must therefore bypass the relay physically.
+
+States that share the value being compared cannot be told apart: with `high: {state: ON, brightness: 254}` and `soft: {state: ON, brightness: 20}`, a report `ON` matches both, and the brightness is not compared. A reported value that the input does not list in `values` is ignored with a warning, and sends nothing.
+
+## Silent sensor behind a value output
+
+A [value output](configuration.md#value-outputs) knows the last reading of its sensor, not its age. When a thermometer goes silent, its last temperature stays the value: it is sent again on reconnection, after a restart and, with `refresh`, at each period, so a thermostatic valve keeps regulating on it. To switch the valve back to its internal sensor, add a state output driven by the availability of the thermometer ([sensor-fallback.yml](sensor-fallback.yml), and [Silent sensors](configuration.md#silent-sensors)). A silent sensor is only detected as late as Zigbee2MQTT declares it offline, and the value output keeps sending the last temperature meanwhile. When the thermometer returns and the valve is switched back to it, the valve uses the last temperature it received until the next change or `refresh`.
+
+## Refresh after a restart
+
+The instant of the last publication is not saved. After a restart, `refresh` counts from the publication made on connection, or, when there is no value then, from the one made when it returns.
 
 ## Commands during a broker outage
 
-Commands decided while the broker is unreachable are dropped, not queued. On reconnection every output is published once, which brings the devices back in line with the current decision. A publish that fails while the connection is up, or that the broker does not acknowledge, is retried after 2, 4, 8 and 16 seconds (5 attempts in all). Then the service logs one error naming the output and its topic and stops until the next decision change, the next differing `observed` report or the next reconnection. A retry is dropped if the connection is down, and never happens in dry-run. A broker that stays connected but stops reading while a command is being sent, for more than 2 seconds, has its connection dropped; the usual reconnection follows. Commands queued or sent but not yet acknowledged when the connection drops are dropped and never sent on the next connection: the service reconnects with a fresh MQTT client, and the publication on reconnection brings the devices back in line. After a failed attempt, or a connection that dropped within 3 seconds of completing its subscription or never completed its subscription, the attempts wait 2 seconds, doubling up to 10 minutes; the delay resets after a connection that stayed up for 3 seconds, and the next attempt is then made at once. A resubscription that gets no answer within 10 seconds is retried the same way, but a subscription the broker refuses still stops the service, also after a reconnection. The 2-second write timeout also bounds each hand-off to the connection: a hand-off that times out while the connection is up is a failed attempt and is retried, and a subscription hand-off that fails after 2 seconds is fatal on the first connection.
+Commands decided while the broker is unreachable are dropped, not queued. On reconnection every output is published once (a value output without a value publishes when its value returns), which brings the devices back in line with the current decision. A publish that fails while the connection is up, or that the broker does not acknowledge, is retried after 2, 4, 8 and 16 seconds (5 attempts in all). Then the service logs one error naming the output and its topic and stops until the next decision or value change, the next differing `observed` report, a due `refresh` or the next reconnection. A retry is dropped if the connection is down, and never happens in dry-run. A broker that stays connected but stops reading while a command is being sent, for more than 2 seconds, has its connection dropped; the usual reconnection follows. Commands queued or sent but not yet acknowledged when the connection drops are dropped and never sent on the next connection: the service reconnects with a fresh MQTT client, and the publication on reconnection brings the devices back in line. After a failed attempt, or a connection that dropped within 3 seconds of completing its subscription or never completed its subscription, the attempts wait 2 seconds, doubling up to 10 minutes; the delay resets after a connection that stayed up for 3 seconds, and the next attempt is then made at once. A resubscription that gets no answer within 10 seconds is retried the same way, but a subscription the broker refuses still stops the service, also after a reconnection. The 2-second write timeout also bounds each hand-off to the connection: a hand-off that times out while the connection is up is a failed attempt and is retried, and a subscription hand-off that fails after 2 seconds is fatal on the first connection.
+
+A value output has no `observed`, so set a `refresh` on it: without one, a command the device missed is not sent again until the value changes or the service reconnects.
+
+## Minimum duration after a broker outage
+
+`min_duration` counts from the instant the engine decides a state, not from the instant the device receives it. A command decided during an outage is dropped, then published on reconnection, but the duration has been counting since the decision. For example, with `min_duration: {ON: 5m, OFF: 30m}`, a boiler whose `OFF` is decided at 12:05 during an outage, and only received at 12:33, may be turned on again at 12:35: it was off for 2 minutes instead of 30. A command acknowledged after several attempts has the same effect, on a shorter scale. No message arrives during an outage, so this only concerns a decision made at a deadline, such as the end of a hold or a time function, or just before the connection was lost.
 
 ## Output left ON when the service stops
 
@@ -40,7 +56,7 @@ If the service stops while a relay is `ON`, the relay keeps its state. For a boi
 
 ## Daylight saving time
 
-Durations (`since`, `reset_after`, `min_on`, `min_off`) count on absolute time, so daylight saving time does not affect them. Only the wall-clock bounds of `time_between` are affected. In Europe/Paris, 02:00 to 03:00 does not exist in spring and occurs twice in autumn, so a bound in that hour would start at an undefined time or make the range true twice. The configuration is refused at load instead.
+Durations (`since`, `reset_after`, `min_duration`) count on absolute time, so daylight saving time does not affect them. Only the wall-clock bounds of `time_between` are affected. In Europe/Paris, 02:00 to 03:00 does not exist in spring and occurs twice in autumn, so a bound in that hour would start at an undefined time or make the range true twice. The configuration is refused at load instead.
 
 ## Plaintext connection
 

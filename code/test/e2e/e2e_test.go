@@ -207,7 +207,7 @@ func TestBoilerIsCutOffAtNightAndExplained(t *testing.T) {
 	obs.expectCommand(`{"state":"OFF"}`)
 
 	// Someone is in the kitchen and a valve requests heat in a warm room. The
-	// boiler was commanded OFF at 20:00, so min_off holds it until 20:05.
+	// boiler was commanded OFF at 20:00, so the duration of OFF holds it until 20:05.
 	obs.send("zigbee2mqtt/pir_kitchen", `{"occupancy":true}`)
 	obs.send("zigbee2mqtt/trv_living_room", `{"running_state":"heat","local_temperature":19.5}`)
 	waitForDeadline(t, clk, clk.Now().Add(5*time.Minute))
@@ -503,4 +503,74 @@ func TestReconnectionResubscribesAndRepublishes(t *testing.T) {
 			t.Errorf("commands after the press = %v, want %s ON", got, lamp)
 		}
 	}
+}
+
+// takeOver makes the broker drop the service by connecting with its client id.
+func takeOver(t *testing.T, s config.Settings) {
+	t.Helper()
+	usurper := paho.NewClient(paho.NewClientOptions().
+		AddBroker(fmt.Sprintf("tcp://%s:%d", s.MQTTHost, s.MQTTPort)).
+		SetClientID(s.MQTTClientID).
+		SetCleanSession(true).
+		SetAutoReconnect(false))
+	if tok := usurper.Connect(); !tok.WaitTimeout(10*time.Second) || tok.Error() != nil {
+		t.Fatalf("second client cannot connect: %v", tok.Error())
+	}
+	usurper.Disconnect(100)
+}
+
+// A temperature published by a thermometer reaches the valve on its command
+// topic, and again after a reconnection and at each refresh.
+func TestTemperatureReachesTheValve(t *testing.T) {
+	s := settings(t, filepath.Join(t.TempDir(), "state.json"), false)
+	path, err := filepath.Abs("../../../docs/functional/external-temperature.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.ConfigPath = path
+	obs := newObserver(t, s)
+	valve := obs.watch("zigbee2mqtt/trv_bathroom/set")
+
+	clk := clock.NewForged(time.Date(2026, 1, 15, 14, 0, 0, 0, s.Zone))
+	logs := &lockedBuffer{}
+	startService(t, s, clk, logs)
+	waitForLog(t, logs, "subscribed, publishing every output once", 1)
+
+	expect := func(what string) {
+		t.Helper()
+		const want = `{"external_temperature_input":22.3}`
+		select {
+		case got := <-valve:
+			if got != want {
+				t.Fatalf("%s: valve command = %s, want %s", what, got, want)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatalf("%s: no valve command", what)
+		}
+	}
+	// Nothing was sent on connection: the first command is the temperature.
+	obs.send("zigbee2mqtt/thermometer_bathroom", `{"temperature":22.3}`)
+	expect("new temperature")
+
+	refresh := clk.Now().Add(30 * time.Minute)
+	waitForDeadline(t, clk, refresh)
+	saved, err := os.Stat(s.StateFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clk.AdvanceTo(refresh)
+	expect("refresh")
+	waitForDeadline(t, clk, refresh.Add(30*time.Minute))
+	now, err := os.Stat(s.StateFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Every save renames a new file into place.
+	if !os.SameFile(saved, now) {
+		t.Error("a refresh wrote the state file")
+	}
+
+	takeOver(t, s)
+	waitForLog(t, logs, "subscribed, publishing every output once", 2)
+	expect("reconnection")
 }

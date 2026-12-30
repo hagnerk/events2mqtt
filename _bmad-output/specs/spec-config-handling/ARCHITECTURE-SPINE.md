@@ -7,7 +7,7 @@ paradigm: 'functional core, imperative shell'
 scope: 'The whole events2mqtt v1 engine: rule loading, evaluation, reconciliation, persistence, MQTT, CLI, tests, delivery'
 status: final
 created: '2026-10-18'
-updated: '2026-10-18'
+updated: '2026-12-30'
 binds: [CAP-1, CAP-2, CAP-3, CAP-4, CAP-5, CAP-6, CAP-7, CAP-8, CAP-10, CAP-11, CAP-12, CAP-13, CAP-14]
 sources:
   - SPEC.md
@@ -105,7 +105,7 @@ flowchart TD
      
      A latch `when` may read `state_age`, inputs (after this message is applied) and latch values (before it). Reading a derived state in `when` is refused at load. A transition to the same value still counts: it resets `state_age` and `reset_after`.
   3. **Derived states**, in topological order. The `since()` tracking of each is updated right after it is evaluated, at `now`.
-  4. **Outputs:** policies (first match wins, else `default`), then `min_on`/`min_off` (AD-8).
+  4. **Outputs:** policies (first match wins, else `default`), then `min_duration` (AD-8).
   5. **Publications** (AD-8).
   6. **Earliest deadline** (AD-4).
   
@@ -117,9 +117,9 @@ flowchart TD
 - **Prevents:** functions returning (value, deadline) pairs that break `&&`, `not` and `any()`, a missed wake-up with no safety tick to catch it, and a busy loop.
 - **Rule:**
   - **Collection:** `Step` creates a fresh evaluation context per call. The expr env is a map of the readable names plus a reserved `$ctx` entry that holds the context; no expression can write that name. Variable names are dynamic, so the env cannot be a struct, and expr does not resolve methods on a map: the time functions and the `Elapsed` comparison overloads are registered as a function table and receive the context as their first argument. They return plain values and call `report(t)`.
-  - **Sources:** the comparison overloads report, and so do `min_on`/`min_off` hold expiry and latch `reset_after` expiry.
+  - **Sources:** the comparison overloads report, and so do `min_duration` hold expiry, latch `reset_after` expiry and the `refresh` of a value output (its last publication + `refresh`, only while the output has a value to send).
   - **Minimum:** the context keeps only the minimum, and `Step` returns it; the loop never sees the context.
-  - **Timing:** a reported deadline is strictly after `now`. It may be early, never late. `<=` reports the crossing instant + 1 ns, `time_between` is the range [start, end), and a hold lasts while `now < changed_at + min`.
+  - **Timing:** a reported deadline is strictly after `now`. It may be early, never late. `<=` reports the crossing instant + 1 ns, `time_between` is the range [start, end), and a hold lasts while `now < changed_at + d`, where `d` is the minimum duration of the commanded state.
   - **Skipped operands:** an operand skipped by short-circuit does not need to report.
 
 ### AD-5 — `since(name, value)` and the `Elapsed` type
@@ -160,14 +160,23 @@ flowchart TD
 - **Binds:** CAP-5, CAP-6, CAP-10, CAP-12, `internal/engine`
 - **Prevents:** divergent rules for when to publish, publication storms against an offline device, holds that block the correction of a lost command, and a dry-run whose logs differ.
 - **Rule:**
-  - **States:** each output has a *commanded* state (the last state published, with `changed_at` and the instant of its last publication). It may also have an *observed* state through `observed`, which must name a string input whose `values` include `ON` and `OFF`.
-  - **Holds:** `min_on`/`min_off` hold only a change of the commanded state, measured from `changed_at`. An output with no commanded state is never held. `Result.Desired` is always the post-hold state.
-  - **When a publication is due:**
+  - **Kinds:** a state output commands one of its declared states, by name; a value output (`OutputDef.Value` not empty) commands the number held by its input or derived state.
+  - **States:** each output has a *commanded* state or number (the last one published, with `changed_at` and the instant of its last publication). A state output may also have an *observed* state through `observed`, which names a string or bool input. `rules` refuses a number: a device that rounds it would never match, and every report would send the command again. The report is compared with the value of the key of the commanded state named like the input's `field`. `rules` requires this key in every state, with the input's type, with values that are not all equal and, when the input declares `values`, that are all among them.
+  - **Declared states:** `OutputDef.States` holds at least two names, each with its payload values, its encoded payload and its minimum duration (0 when it has none). `default` and the policies name one of them.
+  - **Holds:** `min_duration` gives a minimum duration to states by name. A change of the commanded state is held while the commanded state has lasted less than its own minimum duration, measured from `changed_at`, whatever the requested state; at the end of the hold, the state requested at that instant applies. An output with no commanded state is never held. `Result.Desired` is always the post-hold state. A value output has no hold. `rules` accepts in `min_duration` only declared states with a duration greater than 0, and refuses it on a value output.
+  - **When a state output publishes:**
     - the post-hold desired state differs from the commanded state;
-    - or the observed input reported, in this `Step`, a state different from the commanded state: the commanded state is published again, once per report. This re-assertion is not a change, so `min_on`/`min_off` do not apply. A lost command and a manual press on the device are not told apart;
+    - or the observed input reported, in this `Step`, a value different from the one of the commanded state: the whole payload of the commanded state is published again, once per report. This re-assertion is not a change, so `min_duration` does not apply. A lost command and a manual press on the device are not told apart;
     - or on `Reconnect`, where every output publishes its post-hold desired state.
+  - **When a value output publishes:**
+    - the number differs from the commanded one (reason `changed`);
+    - or on `Reconnect` (reason `reconnect`). Without a value then, the publication is owed (not persisted) and is made once when a value is available again, with reason `reconnect`, or `changed` if the number differs; an unchanged number moves neither `changed_at` nor `StateChanged`;
+    - or `refresh` has elapsed since the last publication (reason `refresh`). The last publication instant is not persisted, so no refresh is due or reported before this process has published once.
+    
+    A `nil` or non-finite value publishes nothing on any trigger and keeps the commanded number; a non-finite one also gives a warning. A value that comes back with an overdue refresh is sent at that `Step`.
+  - **Minimum `refresh`:** `rules` refuses less than 1 minute. It is longer than a full retry cycle (AD-17), so that a refresh never restarts the count before the final error.
   - **`changed_at`** moves only when the commanded value changes.
-  - **Payload:** exactly `{"state":"ON"}` or `{"state":"OFF"}`.
+  - **Payload:** for a state output, the JSON object of the state, encoded once at load with its keys in alphabetical order, so `{state: ON}` is exactly `{"state":"ON"}`; for a value output, a JSON object with the single key `field` and the number, unrounded.
   - **Dry-run:** the engine and the in-memory state behave as if every publication were sent; only the MQTT adapter drops it.
 
 ### AD-9 — Persisted state
@@ -177,7 +186,7 @@ flowchart TD
 - **Rule:**
   - **File and interface:** one JSON file at `EVENTS2MQTT_STATE_FILE`, behind a `Store` interface with load and save.
   - **Boundary:** `engine.Snapshot` is the only shape that crosses between `engine` and its callers for persisted state. It has no JSON tags and is keyed by name:
-    - `Inputs`, `Latches` and `Outputs` map each name to an `Entry{Value any, ChangedAt time.Time}`. A value is a `bool`, a finite `float64` or a `string`, never `nil`; an output's value is its commanded state. Callers convert every number to `float64` before building a `Snapshot`; any other numeric type reaching `Restore` is a bug, not a pruned entry.
+    - `Inputs`, `Latches` and `Outputs` map each name to an `Entry{Value any, ChangedAt time.Time}`. A value is a `bool`, a finite `float64` or a `string`, never `nil`; an output's value is the name of its commanded state (a `string`), or the commanded number (a `float64`) of a value output. Callers convert every number to `float64` before building a `Snapshot`; any other numeric type reaching `Restore` is a bug, not a pruned entry.
     - `Since` maps a `SinceKey{Name string, Value any}` to its instant, where `Value` is only a `bool` or a `string`.
     - **Never-seen items:** `Export` omits an item whose value is `nil`. An absent entry restores as `nil` with no warning.
     - `Derived` maps each derived state's name to its last value (a `bool`, finite `float64` or `string`), with no instant. `Restore` seeds the derived values from it, so the first `Step` sees a transition that happened during the downtime and records it at that `Step`'s instant. A missing entry stays unseeded, with no warning: the first `Step` evaluates it and records no transition.
@@ -185,9 +194,9 @@ flowchart TD
     - **Instants:** `Export` strips the monotonic reading (`Round(0)`), and `Restore` converts every instant to the configured zone (`In(zone)`). Instants are compared only with `Equal`, `Before`, `After` and `Sub`, never with `==` or as map keys.
     
     `engine.Export(State) Snapshot` produces it, and `engine.Restore` consumes it.
-  - **Schema:** `internal/store` owns a versioned DTO, covered by a golden-file test, and maps it to and from `engine.Snapshot`; `engine.State` has no JSON tags. The file holds a `version` field plus, for every input, latch and output, its value (the commanded state for outputs) and `changed_at`, and every derived state's value, as a `derived` array of `{name, value}`. It also holds every `since()` instant as an array of `{name, value, at}` entries, where `value` stays a JSON boolean or string; `Restore` drops a pair whose value type does not match the item. Instants are written in RFC 3339 with the configured zone's offset.
+  - **Schema:** `internal/store` owns a versioned DTO, covered by a golden-file test, and maps it to and from `engine.Snapshot`; `engine.State` has no JSON tags. The file holds a `version` field plus, for every input, latch and output, its value (the name of the commanded state, or the number, for outputs) and `changed_at`, and every derived state's value, as a `derived` array of `{name, value}`. It also holds every `since()` instant as an array of `{name, value, at}` entries, where `value` stays a JSON boolean or string; `Restore` drops a pair whose value type does not match the item. Instants are written in RFC 3339 with the configured zone's offset.
   - **Writes:** only `run` writes, from the loop, when `Result.StateChanged` is true, through temp file + fsync + atomic rename. Dry-run, `check`, `status` and `explain` never write.
-  - **Restore:** `engine.Restore(compiled, Snapshot) (State, []Warning)` is the only validator and pruner, used by `run`, `status`, `explain` and the scenario runner, which builds its `Snapshot` from `given`. `store` alone handles the `version` field and an unreadable file. It drops each entry that no longer matches (unknown name, undeclared latch value, changed input type) with one warning each, and `run` saves right after restoring if anything was dropped. An unreadable or unknown-version file gives a warning and an empty start. Restored values have no age limit, and a latch whose `reset_after` elapsed during downtime expires on the first `Step` (AD-3).
+  - **Restore:** `engine.Restore(compiled, Snapshot) (State, []Warning)` is the only validator and pruner, used by `run`, `status`, `explain` and the scenario runner, which builds its `Snapshot` from `given`. `store` alone handles the `version` field and an unreadable file. It drops each entry that no longer matches (unknown name, undeclared latch value, changed input type, changed output kind, undeclared output state) with one warning each, and `run` saves right after restoring if anything was dropped. An unreadable or unknown-version file gives a warning and an empty start. Restored values have no age limit, and a latch whose `reset_after` elapsed during downtime expires on the first `Step` (AD-3).
 
 ### AD-10 — Startup, reconnection and shutdown
 
@@ -196,7 +205,7 @@ flowchart TD
 - **Rule:**
   - **Startup** runs in this order: read and validate settings, load and validate rules (refuse on error), restore the state, connect, subscribe, then a `Reconnect` Step.
   - **(Re)connect:** the first connect and every reconnect take the same path. Paho's `OnConnect` subscribes, then enqueues the `Reconnect` trigger. The loop processes no message of a connection before that connection's `Reconnect` `Step`, and nothing that a superseded connection reports, so a retained message never runs ahead of it. A topic that the broker refuses in its SUBACK (`0x80`) is a failed subscribe, which ends the service, as does any subscribe failure on the first connection. On a reconnection, a subscribe that gets no answer or times out closes that connection, and the adapter reconnects.
-  - **During an outage:** inputs keep their values. Publications are dropped, with no offline queue; the next `Reconnect` restores the devices.
+  - **During an outage:** inputs keep their values. Publications are dropped, with no offline queue; the next `Reconnect` restores the devices; a value output without a value then does so once its value is available (AD-8).
   - **On SIGTERM, SIGINT or SIGHUP:** finish the current `Step`, write the state, disconnect cleanly, exit 0. Nothing is published on stop.
 
 ### AD-11 — Time
@@ -213,7 +222,7 @@ flowchart TD
 - **Binds:** CAP-8, CAP-10, `internal/engine`, `cmd/events2mqtt`
 - **Prevents:** `explain`, the change log and `status` computing or formatting decisions differently.
 - **Rule:**
-  - **Trace:** `engine.Trace` is the only trace type. `Step` evaluates every policy for the trace, marking the one that decides and any hold (`held until T`). `engine.FormatTrace` is the only formatter, matching the format in `configuration-model.md`, where "current" is the commanded state.
+  - **Trace:** `engine.Trace` is the only trace type. `Step` evaluates every policy for the trace, marking the one that decides and any hold. A held decision shows the requested state (`held until T`), whether a policy or `default` decides. A state output is shown by the name of its state, in the trace, the change log and `status` alike. For a value output it carries the number, or `nil` when there is none, and the name of its source. `engine.FormatTrace` is the only formatter, matching the format in `configuration-model.md`, where "current" is the commanded state.
   - **Commands:** `status` and `explain <output>` are library functions taking a `Clock`. They restore the state file through `engine.Restore`, then run an `Inspect` Step.
   - **Log:** `run` logs the formatted trace of every output whose commanded state changed in a `Step`.
   - **`status` content:** every input, latch and output with its value and `changed_at`, plus the value of every derived state.
@@ -282,7 +291,7 @@ flowchart TD
 - **Prevents:** replayed button presses, stale queued commands, a blocked loop, and decoding split between adapter and engine.
 - **Rule:**
   - **Session:** QoS 1 for both subscriptions and commands, and commands are sent with `retain=false`. `CleanSession=true` and `ConnectRetry` set explicitly. paho's `AutoReconnect` is off: the adapter reconnects itself, with a fresh paho client for every connection and a backoff carried across connections: the first attempt after a loss is immediate, then 2 s doubling up to 10 min, reset only after a connection that reached `OnConnected` and stayed up at least 3 s. Because each connection has its own client, nothing (queued command, paho hand-off, stored publish, message ID) crosses from one connection to the next. On a connection loss, every command still queued is reported as not sent and dropped (AD-10). Each connection has a generation, passed to every `Handler` callback; the service ignores what a superseded generation reports. `Publish` refuses a command (`ErrNotConnected`) until the current connection has reached `OnConnected`.
-  - **Publishing:** a publish never blocks the loop. The adapter never calls paho from the caller's goroutine: it puts the command on a bounded queue and returns at once. A single sender goroutine hands the commands to paho in order, each hand-off bounded by `WriteTimeout`, set to the publish timeout. paho also applies `WriteTimeout` as the socket write deadline of each PUBLISH, so a broker that stops reading for longer drops the connection, and the usual reconnection path follows (AD-10). The PUBACK or the failure comes back to the loop as an event. A full queue, or a hand-off that times out, is a failed attempt; a command whose connection is gone by send time is dropped, as during an outage (AD-10). `internal/service` owns the delivery state of each output (not `engine`, not persisted). It resends an unacknowledged command on the loop timer with doubling backoff from 2 s, at most 5 attempts in all, then logs one error that names the output and its command topic. A new publication for the output (decision change, `observed` re-assertion, `Reconnect`) replaces the pending command and restarts the count. Retries never trigger a `Step`, are dropped during an outage (AD-10), never happen in dry-run, and never cross a reconnection: a waiting delivery whose last attempt belongs to an earlier connection generation is dropped, not resent, and the `Reconnect` Step republishes.
+  - **Publishing:** a publish never blocks the loop. The adapter never calls paho from the caller's goroutine: it puts the command on a bounded queue and returns at once. A single sender goroutine hands the commands to paho in order, each hand-off bounded by `WriteTimeout`, set to the publish timeout. paho also applies `WriteTimeout` as the socket write deadline of each PUBLISH, so a broker that stops reading for longer drops the connection, and the usual reconnection path follows (AD-10). The PUBACK or the failure comes back to the loop as an event. A full queue, or a hand-off that times out, is a failed attempt; a command whose connection is gone by send time is dropped, as during an outage (AD-10). `internal/service` owns the delivery state of each output (not `engine`, not persisted). It resends an unacknowledged command on the loop timer with doubling backoff from 2 s, at most 5 attempts in all, then logs one error that names the output and its command topic. A new publication for the output (decision or value change, `observed` re-assertion, `Reconnect`, `refresh`) replaces the pending command and restarts the count. Retries never trigger a `Step`, are dropped during an outage (AD-10), never happen in dry-run, and never cross a reconnection: a waiting delivery whose last attempt belongs to an earlier connection generation is dropped, not resent, and the `Reconnect` Step republishes.
   - **Incoming messages:** the adapter forwards each message unchanged as (topic, payload, retained); the engine decodes the JSON. `field` is a top-level key.
   - **Retained messages:** they update inputs but never fire latch events.
   - **Mismatches:** for an input, a missing field, a wrong type, a non-finite number or an undeclared value logs a warning and the last value is kept. A message that matches no latch event is ignored silently, and `equals` compares a JSON string.
@@ -375,7 +384,7 @@ sequenceDiagram
 | CAP-2 typed inputs | `rules`, `engine`, `mqtt` | AD-3, AD-6, AD-7, AD-17 |
 | CAP-3 derived states | `engine` | AD-3, AD-6, AD-7 |
 | CAP-4 latches | `engine` | AD-3, AD-4, AD-17 |
-| CAP-5 outputs, policies, `min_on`/`min_off` | `engine` | AD-3, AD-8 |
+| CAP-5 outputs, policies, `min_duration` | `engine` | AD-3, AD-8 |
 | CAP-6 continuous reconciliation, `observed` | `engine`, `service` | AD-1, AD-2, AD-8, AD-17 |
 | CAP-7 time functions and deadlines | `engine`, `clock` | AD-4, AD-5, AD-11 |
 | CAP-8 `explain` and the change trace | `engine`, `cmd` | AD-12 |
@@ -407,7 +416,7 @@ This spine changes the spec package. These files must be updated so that the spe
 - **TLS to the broker:** out of v1 per SPEC; it would only touch `mqtt` and `config`.
 - **Boiler fail-safe and an MQTT Last Will:** accepted risk in `known-behaviors.md`.
 - **SQLite or a value history:** only if the item count or a history need grows; it would sit behind the `Store` interface.
-- **Multi-field payloads** (`brightness`, `color_temp`) and nested `field` paths: non-goals in v1. The `state:` shorthand keeps configurations forward-compatible.
+- **Computed and nested payload values** in the state of an output, and nested `field` paths: not provided. Refusing lists and objects in a payload leaves room for computed values.
 - **Dependency graph** for incremental evaluation: only as an optimization, behind `Step`.
 - **Hot reload of rules:** v1 reloads only on restart.
 - **Periodic health log line** (as in mqtt2bdd): no requirement yet. If it is added, it must not trigger a `Step`.

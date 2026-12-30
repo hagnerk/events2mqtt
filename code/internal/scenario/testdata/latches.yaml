@@ -33,6 +33,9 @@ config:
   outputs:
     kitchen_lamp_1:
       topic: zigbee2mqtt/kitchen_lamp_1/set
+      states:
+        ON: {state: ON}
+        OFF: {state: OFF}
       default: OFF
       policies:
         - name: level
@@ -40,6 +43,9 @@ config:
           state: ON
     kitchen_lamp_2:
       topic: zigbee2mqtt/kitchen_lamp_2/set
+      states:
+        ON: {state: ON}
+        OFF: {state: OFF}
       default: OFF
       policies:
         - name: level-high

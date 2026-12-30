@@ -1,0 +1,34 @@
+# Value outputs: copy room temperatures to Sonoff TRVZB thermostatic valves, so
+# that they regulate on a remote sensor instead of their own. The valve has to use
+# it (temperature_sensor_select: remote_temperature). For the bathroom valve,
+# sensor-fallback.yml does it, and goes back to the internal sensor when the
+# thermometer goes silent.
+inputs:
+  thermo_living_room_1:
+    topic: zigbee2mqtt/thermometer_living_room_1
+    field: temperature
+    type: number
+  thermo_living_room_2:
+    topic: zigbee2mqtt/thermometer_living_room_2
+    field: temperature
+    type: number
+  thermo_bathroom:
+    topic: zigbee2mqtt/thermometer_bathroom
+    field: temperature
+    type: number
+
+derived:
+  living_room_temp: (thermo_living_room_1 + thermo_living_room_2) / 2
+
+outputs:
+  trv_living_room_temp:
+    topic: zigbee2mqtt/trv_living_room/set
+    value: living_room_temp              # a number: an input or a derived state
+    field: external_temperature_input    # the JSON key of the payload
+    refresh: 30m                         # optional
+
+  trv_bathroom_temp:
+    topic: zigbee2mqtt/trv_bathroom/set
+    value: thermo_bathroom
+    field: external_temperature_input
+    refresh: 30m

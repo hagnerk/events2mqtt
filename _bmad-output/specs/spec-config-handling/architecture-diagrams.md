@@ -34,7 +34,7 @@ for {
   1. It expires latches.
   2. It applies the message.
   3. It evaluates derived states.
-  4. For each output, it keeps the first policy that applies, then honors `min_on` and `min_off`.
+  4. For each output, it keeps the first policy that applies, then honors `min_duration`.
   5. It computes the publications.
   6. It returns the nearest deadline reported during evaluation, which is always strictly in the future.
 - `select` computes nothing. It wakes the loop on an MQTT message, a reconnect, or the timer.
