@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"strconv"
 	"time"
 )
 
@@ -39,9 +40,10 @@ func (Inspect) trigger()   {}
 type Publication struct {
 	Output string
 	Topic  string
-	// State is "ON" or "OFF".
+	// State is "ON" or "OFF", or the number sent by a value output.
 	State string
-	// Payload is exactly {"state":"ON"} or {"state":"OFF"}.
+	// Payload is exactly {"state":"ON"} or {"state":"OFF"}; for a value output
+	// it is a JSON object with the single key of the output's field.
 	Payload []byte
 	// Reason is "changed", "observed" or "reconnect".
 	Reason string
@@ -49,7 +51,8 @@ type Publication struct {
 
 // Result is what a Step reports besides the new State.
 type Result struct {
-	// Desired is the desired state of every output, by name.
+	// Desired is the desired state of every output, by name; for a value
+	// output, its number, or "nil" when it has none.
 	Desired      map[string]string
 	Publications []Publication
 	// StateChanged is true when the persisted view of the state changed.
@@ -168,6 +171,51 @@ func Step(c *Compiled, state State, now time.Time, trigger Trigger) (State, Resu
 	_, reconnect := trigger.(Reconnect)
 	for _, o := range c.outputs {
 		cur := work.outputs[o.Name]
+		if o.Value != "" {
+			v, ok := vars[o.Value].(float64)
+			if ok && !isFinite(v) {
+				warn(o.Name, "nothing to publish: %q is not finite (%v)", o.Value, v)
+				ok = false
+			}
+			tr := Trace{Output: o.Name, Desired: "nil", Current: "none"}
+			if cur.hasNumber {
+				tr.Current = formatNumber(cur.number)
+			}
+			if ok {
+				tr.Desired = formatNumber(v)
+			}
+			res.Traces = append(res.Traces, tr)
+			res.Desired[o.Name] = tr.Desired
+			// Without a value nothing is sent and the last one is kept.
+			if inspect || !ok {
+				continue
+			}
+			reason := ""
+			switch {
+			case !cur.hasNumber || v != cur.number:
+				reason = "changed"
+			case reconnect:
+				reason = "reconnect"
+			}
+			if reason == "" {
+				continue
+			}
+			next := cur
+			next.publishedAt = now
+			if reason == "changed" {
+				next.number, next.hasNumber = v, true
+				next.changedAt = now
+			}
+			work.outputs[o.Name] = next
+			res.Publications = append(res.Publications, Publication{
+				Output:  o.Name,
+				Topic:   o.Topic,
+				State:   formatNumber(next.number),
+				Payload: numberPayload(o.Field, next.number),
+				Reason:  reason,
+			})
+			continue
+		}
 		tr := Trace{Output: o.Name, Current: "none"}
 		if cur.commanded != "" {
 			tr.Current = cur.commanded
@@ -246,6 +294,20 @@ func Step(c *Compiled, state State, now time.Time, trigger Trigger) (State, Resu
 	}
 	res.StateChanged = !snapshotsEqual(Export(work), Export(state))
 	return work, res
+}
+
+func isFinite(f float64) bool { return !math.IsNaN(f) && !math.IsInf(f, 0) }
+
+// formatNumber renders a number for a trace or a log, without rounding.
+func formatNumber(f float64) string { return strconv.FormatFloat(f, 'g', -1, 64) }
+
+// numberPayload is {field: f}. f is finite, so it always encodes.
+func numberPayload(field string, f float64) []byte {
+	b, err := json.Marshal(map[string]float64{field: f})
+	if err != nil {
+		panic(fmt.Sprintf("engine: cannot encode %v: %v", f, err))
+	}
+	return b
 }
 
 // latchValue returns the value of l, its initial value until it changes.

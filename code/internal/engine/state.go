@@ -10,7 +10,7 @@ import (
 
 // Entry is a persisted value and the instant it last changed. Value is a
 // bool, a finite float64 or a string, never nil. For an output it is the
-// commanded state.
+// commanded state, or the commanded number of a value output.
 type Entry struct {
 	Value     any
 	ChangedAt time.Time
@@ -45,8 +45,12 @@ func (w Warning) Error() string {
 
 // outputState is what the engine knows about one output.
 type outputState struct {
-	// commanded is "ON" or "OFF".
+	// commanded is "ON" or "OFF" for a state output, empty before its first
+	// command.
 	commanded string
+	// number is the last number published by a value output, once hasNumber.
+	number    float64
+	hasNumber bool
 	changedAt time.Time
 	// publishedAt is not persisted.
 	publishedAt time.Time
@@ -158,13 +162,14 @@ func Restore(c *Compiled, snap Snapshot) (State, []Warning) {
 		s.latches[name] = Entry{Value: v, ChangedAt: conv(e.ChangedAt)}
 	}
 
-	outputs := map[string]bool{}
+	outputs := map[string]OutputDef{}
 	for _, o := range c.outputs {
-		outputs[o.Name] = true
+		outputs[o.Name] = o
 	}
 	for _, name := range sortedKeys(snap.Outputs) {
 		e := snap.Outputs[name]
-		if !outputs[name] {
+		o, known := outputs[name]
+		if !known {
 			warn(name, "dropped saved output: unknown name")
 			continue
 		}
@@ -173,6 +178,16 @@ func Restore(c *Compiled, snap Snapshot) (State, []Warning) {
 			continue
 		}
 		panicOnNumeric(name, e.Value)
+		// The kind of an output may have changed since the state was saved.
+		if o.Value != "" {
+			f, ok := e.Value.(float64)
+			if !ok || !isFinite(f) {
+				warn(name, "dropped saved output: %v is not a finite number", e.Value)
+				continue
+			}
+			s.outputs[name] = outputState{number: f, hasNumber: true, changedAt: conv(e.ChangedAt)}
+			continue
+		}
 		v, ok := e.Value.(string)
 		if !ok || (v != "ON" && v != "OFF") {
 			warn(name, "dropped saved output: command %v is not ON or OFF", e.Value)
@@ -329,7 +344,10 @@ func Export(s State) Snapshot {
 		}
 	}
 	for name, o := range s.outputs {
-		if o.commanded != "" {
+		switch {
+		case o.hasNumber:
+			snap.Outputs[name] = Entry{Value: o.number, ChangedAt: o.changedAt.Round(0)}
+		case o.commanded != "":
 			snap.Outputs[name] = Entry{Value: o.commanded, ChangedAt: o.changedAt.Round(0)}
 		}
 	}
