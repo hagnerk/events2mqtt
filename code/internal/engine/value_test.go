@@ -143,3 +143,78 @@ func TestValueRestoreAndKindChange(t *testing.T) {
 		t.Errorf("kept %v", got)
 	}
 }
+
+func TestValueRefresh(t *testing.T) {
+	c := loadCfg(t, `inputs:
+  a: {topic: t/a, field: temp, type: number}
+derived:
+  inv: 1 / a
+outputs:
+  one: {topic: t/one/set, value: a, field: v, refresh: 30m}
+  quot: {topic: t/quot/set, value: inv, field: q, refresh: 30m}
+`, nil)
+	at := func(h, m int) time.Time { return time.Date(2026, 11, 2, h, m, 0, 0, zone) }
+	step := func(s engine.State, now time.Time, trigger engine.Trigger) (engine.State, engine.Result) {
+		return engine.Step(c, s, now, trigger)
+	}
+	deadline := func(res engine.Result, want time.Time) {
+		t.Helper()
+		if !res.Deadline.Equal(want) {
+			t.Errorf("deadline = %v, want %v", res.Deadline, want)
+		}
+	}
+
+	s, res := step(fresh(t, c), at(14, 0), engine.Reconnect{})
+	deadline(res, time.Time{})
+
+	s, res = step(s, at(14, 10), msg("t/a", `{"temp":4}`))
+	wantSent(t, res, "one", `{"v":4} changed`)
+	deadline(res, at(14, 40))
+
+	s, res = step(s, at(14, 40).Add(-time.Nanosecond), engine.Deadline{})
+	wantSent(t, res, "one")
+	deadline(res, at(14, 40))
+
+	s, res = step(s, at(14, 40), engine.Deadline{})
+	wantSent(t, res, "one", `{"v":4} refresh`)
+	wantSent(t, res, "quot", `{"q":0.25} refresh`)
+	deadline(res, at(15, 10))
+	if e := engine.Export(s).Outputs["one"]; res.StateChanged || !e.ChangedAt.Equal(at(14, 10)) {
+		t.Errorf("a refresh changed the state: %+v", e)
+	}
+
+	// A change restarts the count.
+	s, res = step(s, at(15, 0), msg("t/a", `{"temp":2}`))
+	wantSent(t, res, "one", `{"v":2} changed`)
+	deadline(res, at(15, 30))
+	s, res = step(s, at(15, 10), engine.Deadline{})
+	wantSent(t, res, "one")
+
+	// A reconnection is a publication too.
+	s, res = step(s, at(15, 20), engine.Reconnect{})
+	deadline(res, at(15, 50))
+
+	// No value: nothing to refresh and no deadline for it; the value that
+	// comes back after the refresh is overdue is sent at once.
+	s, res = step(s, at(15, 30), msg("t/a", `{"temp":0}`))
+	wantSent(t, res, "quot")
+	deadline(res, at(16, 0)) // one: changed to 0 just now
+	s, res = step(s, at(16, 0), engine.Deadline{})
+	wantSent(t, res, "quot")
+	deadline(res, at(16, 30))
+	s, res = step(s, at(16, 10), msg("t/a", `{"temp":2}`))
+	wantSent(t, res, "quot", `{"q":0.5} refresh`)
+
+	// After a restart nothing is due before the first Reconnect.
+	restored, w := engine.Restore(c, engine.Export(s))
+	if len(w) != 0 {
+		t.Fatal(w)
+	}
+	restored, res = step(restored, at(18, 0), engine.Deadline{})
+	if len(res.Publications) != 0 || !res.Deadline.IsZero() {
+		t.Errorf("before the reconnection: %v, deadline %v", res.Publications, res.Deadline)
+	}
+	_, res = step(restored, at(18, 1), engine.Reconnect{})
+	wantSent(t, res, "one", `{"v":2} reconnect`)
+	deadline(res, at(18, 31))
+}

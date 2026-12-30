@@ -45,7 +45,7 @@ type Publication struct {
 	// Payload is exactly {"state":"ON"} or {"state":"OFF"}; for a value output
 	// it is a JSON object with the single key of the output's field.
 	Payload []byte
-	// Reason is "changed", "observed" or "reconnect".
+	// Reason is "changed", "observed", "reconnect" or "refresh".
 	Reason string
 }
 
@@ -196,12 +196,20 @@ func Step(c *Compiled, state State, now time.Time, trigger Trigger) (State, Resu
 				reason = "changed"
 			case reconnect:
 				reason = "reconnect"
+			// publishedAt is zero until this process has published once.
+			case o.Refresh > 0 && !cur.publishedAt.IsZero() && !now.Before(cur.publishedAt.Add(o.Refresh)):
+				reason = "refresh"
+			}
+			next := cur
+			if reason != "" {
+				next.publishedAt = now
+			}
+			if o.Refresh > 0 && !next.publishedAt.IsZero() {
+				ctx.report(next.publishedAt.Add(o.Refresh))
 			}
 			if reason == "" {
 				continue
 			}
-			next := cur
-			next.publishedAt = now
 			if reason == "changed" {
 				next.number, next.hasNumber = v, true
 				next.changedAt = now
