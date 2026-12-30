@@ -1,0 +1,78 @@
+# Value outputs: a number read from an input or a derived state.
+settings:
+  timezone: Europe/Paris
+config:
+  inputs:
+    thermo_living_room_1: { topic: zigbee2mqtt/thermometer_living_room_1, field: temperature, type: number }
+    thermo_living_room_2: { topic: zigbee2mqtt/thermometer_living_room_2, field: temperature, type: number }
+    thermo_bathroom: { topic: zigbee2mqtt/thermometer_bathroom, field: temperature, type: number }
+  derived:
+    living_room_temp: (thermo_living_room_1 + thermo_living_room_2) / 2
+  outputs:
+    trv_bathroom_temp:
+      topic: zigbee2mqtt/trv_bathroom/set
+      value: thermo_bathroom
+      field: external_temperature_input
+      refresh: 30m
+    trv_living_room_temp:
+      topic: zigbee2mqtt/trv_living_room/set
+      value: living_room_temp
+      field: external_temperature_input
+scenarios:
+  - name: an input is copied to the output
+    at: "2026-11-02T14:00:00"
+    given:
+      thermo_bathroom: 22.3
+    expect:
+      trv_bathroom_temp: 22.3
+    then:
+      - at: "2026-11-02T14:10:00"
+        set: { thermo_bathroom: 22.4 }
+        expect:
+          trv_bathroom_temp: 22.4
+
+  - name: the average follows either thermometer
+    at: "2026-11-02T14:00:00"
+    given:
+      thermo_living_room_1: 20
+      thermo_living_room_2: 22
+    expect:
+      trv_living_room_temp: 21
+    then:
+      - at: "2026-11-02T14:10:00"
+        set: { thermo_living_room_1: 21 }
+        expect:
+          trv_living_room_temp: 21.5
+      - at: "2026-11-02T14:20:00"
+        set: { thermo_living_room_2: 20 }
+        expect:
+          trv_living_room_temp: 20.5
+
+  - name: a sensor never seen publishes nothing
+    at: "2026-11-02T14:00:00"
+    given:
+      thermo_living_room_1: 20
+    expect:
+      trv_bathroom_temp: none
+      trv_living_room_temp: none
+    then:
+      - at: "2026-11-02T16:00:00"
+        expect:
+          trv_bathroom_temp: none
+          trv_living_room_temp: none
+      - at: "2026-11-02T16:05:00"
+        set: { thermo_living_room_2: 22, thermo_bathroom: 19 }
+        expect:
+          trv_bathroom_temp: 19
+          trv_living_room_temp: 21
+
+  # The runner takes a Step at each refresh deadline on the way; the instants
+  # themselves are asserted by the engine tests.
+  - name: the value is kept across refreshes
+    at: "2026-11-02T14:00:00"
+    given:
+      thermo_bathroom: 22.3
+    then:
+      - at: "2026-11-02T15:45:00"
+        expect:
+          trv_bathroom_temp: 22.3

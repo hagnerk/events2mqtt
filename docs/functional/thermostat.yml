@@ -54,9 +54,11 @@ outputs:
   switch_therm_out:
     topic: zigbee2mqtt/switch-thermostat/set
     observed: switch_therm
+    states:
+      ON: {state: ON}
+      OFF: {state: OFF}
     default: OFF
-    min_on: 5m
-    min_off: 30m
+    min_duration: {ON: 5m, OFF: 30m}
     policies:
       - name: therm-demand
         when: head_asked

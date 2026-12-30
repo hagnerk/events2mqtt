@@ -22,12 +22,19 @@ type PolicyTrace struct {
 // Trace explains how one output got its desired state (AD-12).
 type Trace struct {
 	Output string
-	// Desired is "ON" or "OFF".
+	// Value names the source of a value output; empty for a state output.
+	Value string
+	// Desired is the name of a state; for a value output its number, or "nil"
+	// when there is none.
 	Desired string
-	// Current is the commanded state at the start of the Step, or "none".
+	// Current is the commanded state (or number) at the start of the Step, or
+	// "none".
 	Current  string
 	Policies []PolicyTrace
-	// HeldUntil is the instant a min_on or min_off hold ends, when the
+	// Requested is the state decided by the policies or by default, before any
+	// hold; empty for a value output.
+	Requested string
+	// HeldUntil is the instant a min_duration hold ends, when the
 	// decision was held back; Desired then is the held (commanded) state. It
 	// is the zero time when nothing was held.
 	HeldUntil time.Time
@@ -42,6 +49,9 @@ func FormatTrace(t Trace) string {
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s = %s (current: %s)", t.Output, t.Desired, t.Current)
+	if t.Value != "" {
+		b.WriteString("\n  value: " + t.Value)
+	}
 	for i, p := range t.Policies {
 		value := "FALSE"
 		if p.Value {
@@ -51,17 +61,17 @@ func FormatTrace(t Trace) string {
 		switch {
 		case p.Decides:
 			line += "  <- decides"
+			if !t.HeldUntil.IsZero() {
+				line += " " + t.Requested + ", " + heldText(t)
+			}
 		case p.Ignored:
 			line += "  (ignored)"
-		}
-		if p.Decides && !t.HeldUntil.IsZero() {
-			line += "  " + heldText(t)
 		}
 		b.WriteString("\n" + strings.TrimRight(line, " "))
 	}
 	if !t.HeldUntil.IsZero() && !slices.ContainsFunc(t.Policies, func(p PolicyTrace) bool { return p.Decides }) {
 		// default decided: no policy carries the marker.
-		b.WriteString("\n  default -> " + opposite(t.Desired) + "  " + heldText(t))
+		b.WriteString("\n  default -> " + t.Requested + "  " + heldText(t))
 	}
 	return b.String()
 }
@@ -69,13 +79,4 @@ func FormatTrace(t Trace) string {
 // heldText is the `held until` marker of a trace.
 func heldText(t Trace) string {
 	return "held until " + t.HeldUntil.Format(time.RFC3339)
-}
-
-// opposite returns the other state: a held decision is the one that differs
-// from the (commanded) desired state.
-func opposite(state string) string {
-	if state == "ON" {
-		return "OFF"
-	}
-	return "ON"
 }

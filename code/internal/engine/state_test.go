@@ -98,6 +98,9 @@ latches:
 outputs:
   lamp:
     topic: t/lamp/set
+    states:
+      ON: {state: ON}
+      OFF: {state: OFF}
     default: OFF
     policies:
       - {name: p, when: 'lvl == "on"', state: ON}

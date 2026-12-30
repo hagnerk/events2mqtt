@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"strconv"
 	"time"
 )
 
@@ -24,7 +25,8 @@ type Message struct {
 // Deadline fires when a reported deadline is reached.
 type Deadline struct{}
 
-// Reconnect fires after (re)connecting: every output is published again.
+// Reconnect fires after (re)connecting: every output is published again. A
+// value output without a value publishes once the value is available.
 type Reconnect struct{}
 
 // Inspect evaluates everything without changing or publishing anything.
@@ -39,17 +41,19 @@ func (Inspect) trigger()   {}
 type Publication struct {
 	Output string
 	Topic  string
-	// State is "ON" or "OFF".
+	// State is the name of the state, or the number sent by a value output.
 	State string
-	// Payload is exactly {"state":"ON"} or {"state":"OFF"}.
+	// Payload is the JSON object of the state; for a value output it has the
+	// single key of the output's field.
 	Payload []byte
-	// Reason is "changed", "observed" or "reconnect".
+	// Reason is "changed", "observed", "reconnect" or "refresh".
 	Reason string
 }
 
 // Result is what a Step reports besides the new State.
 type Result struct {
-	// Desired is the desired state of every output, by name.
+	// Desired is the desired state of every output, by name; for a value
+	// output, its number, or "nil" when it has none.
 	Desired      map[string]string
 	Publications []Publication
 	// StateChanged is true when the persisted view of the state changed.
@@ -165,9 +169,76 @@ func Step(c *Compiled, state State, now time.Time, trigger Trigger) (State, Resu
 	}
 
 	// 4 and 5. Outputs and publications.
+	// observed compares the key of a state named like the input's field.
+	fields := map[string]string{}
+	for _, in := range c.inputs {
+		fields[in.Name] = in.Field
+	}
 	_, reconnect := trigger.(Reconnect)
 	for _, o := range c.outputs {
 		cur := work.outputs[o.Name]
+		if o.Value != "" {
+			v, ok := vars[o.Value].(float64)
+			if ok && !isFinite(v) {
+				warn(o.Name, "nothing to publish: %q is not finite (%v)", o.Value, v)
+				ok = false
+			}
+			tr := Trace{Output: o.Name, Value: o.Value, Desired: "nil", Current: "none"}
+			if cur.hasNumber {
+				tr.Current = formatNumber(cur.number)
+			}
+			if ok {
+				tr.Desired = formatNumber(v)
+			}
+			res.Traces = append(res.Traces, tr)
+			res.Desired[o.Name] = tr.Desired
+			if inspect {
+				continue
+			}
+			// Without a value nothing is sent and the last one is kept; the
+			// publication of a reconnection is then owed.
+			if !ok {
+				if reconnect {
+					cur.owed = true
+					work.outputs[o.Name] = cur
+				}
+				continue
+			}
+			reason := ""
+			switch {
+			case !cur.hasNumber || v != cur.number:
+				reason = "changed"
+			case reconnect || cur.owed:
+				reason = "reconnect"
+			// publishedAt is zero until this process has published once.
+			case o.Refresh > 0 && !cur.publishedAt.IsZero() && !now.Before(cur.publishedAt.Add(o.Refresh)):
+				reason = "refresh"
+			}
+			next := cur
+			if reason != "" {
+				next.publishedAt = now
+				next.owed = false
+			}
+			if o.Refresh > 0 && !next.publishedAt.IsZero() {
+				ctx.report(next.publishedAt.Add(o.Refresh))
+			}
+			if reason == "" {
+				continue
+			}
+			if reason == "changed" {
+				next.number, next.hasNumber = v, true
+				next.changedAt = now
+			}
+			work.outputs[o.Name] = next
+			res.Publications = append(res.Publications, Publication{
+				Output:  o.Name,
+				Topic:   o.Topic,
+				State:   formatNumber(next.number),
+				Payload: numberPayload(o.Field, next.number),
+				Reason:  reason,
+			})
+			continue
+		}
 		tr := Trace{Output: o.Name, Current: "none"}
 		if cur.commanded != "" {
 			tr.Current = cur.commanded
@@ -191,13 +262,11 @@ func Step(c *Compiled, state State, now time.Time, trigger Trigger) (State, Resu
 			}
 			tr.Policies = append(tr.Policies, pt)
 		}
+		tr.Requested = desired
 		if cur.commanded != "" && desired != cur.commanded {
-			// AD-8: min_on / min_off hold a change of the commanded state.
-			min := o.MinOff
-			if cur.commanded == "ON" {
-				min = o.MinOn
-			}
-			if until := cur.changedAt.Add(min); min > 0 && now.Before(until) {
+			// AD-8: the minimum duration of the commanded state holds its change.
+			held, _ := o.state(cur.commanded)
+			if until := cur.changedAt.Add(held.MinDuration); held.MinDuration > 0 && now.Before(until) {
 				desired = cur.commanded
 				ctx.report(until)
 				tr.HeldUntil = until
@@ -212,11 +281,14 @@ func Step(c *Compiled, state State, now time.Time, trigger Trigger) (State, Resu
 		if inspect {
 			continue
 		}
+		// An output with no command yet publishes because it differs from
+		// desired, so observed is only compared with a commanded state.
+		commanded, _ := o.state(cur.commanded)
 		reason := ""
 		switch {
 		case cur.commanded != desired:
 			reason = "changed"
-		case o.Observed != "" && reported[o.Observed] && work.inputs[o.Observed].Value != cur.commanded:
+		case o.Observed != "" && reported[o.Observed] && work.inputs[o.Observed].Value != commanded.Values[fields[o.Observed]]:
 			reason = "observed"
 		case reconnect:
 			reason = "reconnect"
@@ -232,11 +304,14 @@ func Step(c *Compiled, state State, now time.Time, trigger Trigger) (State, Resu
 			next.changedAt = now
 		}
 		work.outputs[o.Name] = next
+		// next.commanded is declared: rules checks default and the policies,
+		// and Restore drops any other saved state.
+		st, _ := o.state(next.commanded)
 		res.Publications = append(res.Publications, Publication{
 			Output:  o.Name,
 			Topic:   o.Topic,
 			State:   next.commanded,
-			Payload: []byte(`{"state":"` + next.commanded + `"}`),
+			Payload: slices.Clone(st.Payload),
 			Reason:  reason,
 		})
 	}
@@ -246,6 +321,20 @@ func Step(c *Compiled, state State, now time.Time, trigger Trigger) (State, Resu
 	}
 	res.StateChanged = !snapshotsEqual(Export(work), Export(state))
 	return work, res
+}
+
+func isFinite(f float64) bool { return !math.IsNaN(f) && !math.IsInf(f, 0) }
+
+// formatNumber renders a number for a trace or a log, without rounding.
+func formatNumber(f float64) string { return strconv.FormatFloat(f, 'g', -1, 64) }
+
+// numberPayload is {field: f}. f is finite, so it always encodes.
+func numberPayload(field string, f float64) []byte {
+	b, err := json.Marshal(map[string]float64{field: f})
+	if err != nil {
+		panic(fmt.Sprintf("engine: cannot encode %v: %v", f, err))
+	}
+	return b
 }
 
 // latchValue returns the value of l, its initial value until it changes.

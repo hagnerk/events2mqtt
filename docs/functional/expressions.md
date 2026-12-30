@@ -6,7 +6,19 @@ Derived states, latch `when` conditions and output policy `when` conditions are 
 
 - Inputs, derived states and latches, by name. A name is a bool, a number or a string, as declared.
 - In a latch `when` only, `state_age`: the time since the latch's last transition, comparable with a `duration(...)`.
-- Literals (`true`, `7`, `"heat"`, `["low", "high"]`), the operators `not` (`!`), `and` (`&&`), `or` (`||`), `==`, `!=`, `<`, `<=`, `>`, `>=`, `in`, `not in`, the ternary `?:`, and the functions below. No other function exists.
+- Literals (`true`, `7`, `"heat"`, `["low", "high"]`), the operators `not` (`!`), `and` (`&&`), `or` (`||`), `==`, `!=`, `<`, `<=`, `>`, `>=`, `in`, `not in`, the ternary `?:`, the arithmetic operators below, and the functions below. No other function exists.
+
+## Arithmetic
+
+`+`, `-`, `*` and `/` compute with numbers, with the usual precedence and parentheses:
+
+```yaml
+derived:
+  living_room_temp: (thermo_1 + thermo_2) / 2
+  too_cold: living_room_temp < 18.5 - 1
+```
+
+A division by zero gives an infinite or undefined number: a [value output](configuration.md#value-outputs) does not publish it. Arithmetic on an input that never reported cannot be answered: it is logged, a derived state is then `nil` and a condition does not match.
 
 ## Functions
 
@@ -41,7 +53,7 @@ An input that has not received a value yet is `nil`:
 - `any(...)` is therefore true as soon as one operand is true, and `all(...)` stays false until every operand is true.
 - `== nil` and `!= nil` test it explicitly: `trv == "heat" or trv == nil` treats a silent valve as requesting heat.
 
-The arithmetic operators (`+`, `-`, `*`, `/`, `%`, `**`) and the other expr operators exist but are not part of the rule model. Arithmetic on `nil` cannot be answered: the condition is logged as an error and does not match.
+The other expr operators (`%`, `**` and so on) exist but are not part of the rule model. Arithmetic on `nil` cannot be answered: it is logged as an error (see Arithmetic).
 
 ## Refused at load
 
