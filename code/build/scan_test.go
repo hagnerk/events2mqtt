@@ -119,7 +119,12 @@ type report struct {
 	text, status string
 }
 
-// scan runs the script on a module whose gates.yml names Go 1.27.2, with a fake
+// goMod returns a go.mod whose toolchain line names the given Go version.
+func goMod(version string) string {
+	return "module example.com/m\n\ngo 1.26.0\n\ntoolchain go" + version + "\n"
+}
+
+// scan runs the script on a module whose go.mod names Go 1.27.2, with a fake
 // go that serves the reports, keyed by "common" or "<GOOS>-<GOARCH><GOARM>".
 func scan(t *testing.T, reports map[string]report, env ...string) (stdout, stderr, calls string, status int) {
 	t.Helper()
@@ -127,8 +132,7 @@ func scan(t *testing.T, reports map[string]report, env ...string) (stdout, stder
 	content := read(t, scanScript)
 	root, fake := t.TempDir(), t.TempDir()
 	write(t, filepath.Join(root, "code", "build", scanScript), content, 0o755)
-	write(t, filepath.Join(root, ".github", "workflows", "gates.yml"),
-		"env:\n  GO_VERSION: \"1.27.2\"\n  OTHER: \"x\"\n", 0o644)
+	write(t, filepath.Join(root, "code", "go.mod"), goMod("1.27.2"), 0o644)
 	write(t, filepath.Join(fake, "go"), fakeGo, 0o755)
 	for name, report := range reports {
 		write(t, filepath.Join(fake, name), report.text, 0o644)
@@ -152,11 +156,7 @@ func TestScanModuleDirectory(t *testing.T) {
 	write(t, filepath.Join(fake, "common"), "", 0o644)
 	write(t, filepath.Join(fake, "common.status"), "0", 0o644)
 	for dir, version := range map[string]string{root: "1.27.2", other: "1.27.9"} {
-		write(t, filepath.Join(dir, ".github", "workflows", "gates.yml"),
-			"env:\n  GO_VERSION: \""+version+"\"\n", 0o644)
-	}
-	if err := os.MkdirAll(filepath.Join(other, "code"), 0o755); err != nil {
-		t.Fatal(err)
+		write(t, filepath.Join(dir, "code", "go.mod"), goMod(version), 0o644)
 	}
 	tests := []struct {
 		name, module, version string
@@ -207,8 +207,9 @@ func TestScanClean(t *testing.T) {
 }
 
 func TestScanGoVersionFromEnvironment(t *testing.T) {
-	_, stderr, calls, status := scan(t, map[string]report{"common": {"", "0"}}, "GO_VERSION=1.27.5")
-	if status != 0 || !strings.Contains(calls, "go1.27.5+auto") || !strings.Contains(stderr, "go1.27.5") {
+	// The go.mod of the module names another version, which is ignored.
+	_, stderr, calls, status := scan(t, map[string]report{"common": {"", "0"}}, "GO_VERSION=1.27.4")
+	if status != 0 || !strings.Contains(calls, "go1.27.4+auto") || !strings.Contains(stderr, "go1.27.4") {
 		t.Errorf("status = %d, calls = %s, stderr = %s", status, calls, stderr)
 	}
 }
@@ -276,6 +277,27 @@ func TestScanFailures(t *testing.T) {
 				t.Errorf("status = %d, stdout = %q, stderr = %s", status, stdout, stderr)
 			}
 		})
+	}
+}
+
+func TestScanWithoutToolchainLine(t *testing.T) {
+	content := read(t, scanScript)
+	root, fake := t.TempDir(), t.TempDir()
+	script := filepath.Join(root, "code", "build", scanScript)
+	gomod := filepath.Join(root, "code", "go.mod")
+	write(t, script, content, 0o755)
+	write(t, gomod, "module example.com/m\n\ngo 1.26.0\n", 0o644)
+	write(t, filepath.Join(fake, "go"), fakeGo, 0o755)
+	stdout, stderr, err := run(t, script,
+		"PATH="+fake+string(os.PathListSeparator)+os.Getenv("PATH"), "FAKE="+fake, "GO_VERSION=")
+	// The script resolves the symbolic links of the module directory.
+	module, linkErr := filepath.EvalSymlinks(filepath.Dir(gomod))
+	if linkErr != nil {
+		t.Fatal(linkErr)
+	}
+	want := "no toolchain line in " + filepath.Join(module, "go.mod")
+	if status := exitStatus(t, err); status != 1 || stdout != "" || !strings.Contains(stderr, want) {
+		t.Errorf("status = %d, stdout = %q, stderr = %s", status, stdout, stderr)
 	}
 }
 
