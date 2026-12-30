@@ -59,14 +59,22 @@ Vulnerability #1: GO-2026-0004
       #1: main.go:1:1: main.main calls arm.Do
 `
 
-// fakeGo stands for the go command. The govulncheck that it installs prints the
+// fakeGo stands for the go command. Under +auto, its version is the one of the
+// toolchain line of ./go.mod. The govulncheck that it installs prints the
 // report of its platform, or else the common one, and exits with the status
 // written next to it.
 const fakeGo = `#!/bin/sh
 case "$1 $2" in
 'env GOVERSION')
 	[ -z "$FAKE_GOVERSION" ] || { echo "$FAKE_GOVERSION"; exit 0; }
-	version=${GOTOOLCHAIN%+auto}
+	version=$GOTOOLCHAIN
+	case $version in
+	*+auto)
+		version=${version%+auto}
+		line=$(sed -n 's/^toolchain //p' go.mod 2>/dev/null)
+		version=${line:-$version}
+		;;
+	esac
 	echo "$version"
 	;;
 install*)
@@ -184,7 +192,7 @@ func TestScanModuleDirectory(t *testing.T) {
 			if got, want := read(t, filepath.Join(fake, "dirs")), strings.Repeat(module+"\n", 4); got != want {
 				t.Errorf("directories = %q, want %q", got, want)
 			}
-			if calls := read(t, filepath.Join(fake, "calls")); !strings.Contains(calls, test.version+"+auto") {
+			if calls := read(t, filepath.Join(fake, "calls")); !strings.Contains(calls, " "+test.version+" ") {
 				t.Errorf("calls lack %s: %s", test.version, calls)
 			}
 		})
@@ -197,7 +205,7 @@ func TestScanClean(t *testing.T) {
 		t.Fatalf("status = %d, stdout = %q, stderr = %s", status, stdout, stderr)
 	}
 	for _, platform := range []string{"linux-amd64", "linux-arm64", "linux-arm7", "darwin-arm64"} {
-		if want := platform + " 0 go1.27.2+auto ./cmd/events2mqtt\n"; !strings.Contains(calls, want) {
+		if want := platform + " 0 go1.27.2 ./cmd/events2mqtt\n"; !strings.Contains(calls, want) {
 			t.Errorf("calls lack %q: %s", want, calls)
 		}
 	}
@@ -207,9 +215,9 @@ func TestScanClean(t *testing.T) {
 }
 
 func TestScanGoVersionFromEnvironment(t *testing.T) {
-	// The go.mod of the module names another version, which is ignored.
-	_, stderr, calls, status := scan(t, map[string]report{"common": {"", "0"}}, "GO_VERSION=1.27.4")
-	if status != 0 || !strings.Contains(calls, "go1.27.4+auto") || !strings.Contains(stderr, "go1.27.4") {
+	// The go.mod of the module names a newer version, which is ignored.
+	_, stderr, calls, status := scan(t, map[string]report{"common": {"", "0"}}, "GO_VERSION=1.27.1")
+	if status != 0 || !strings.Contains(calls, " go1.27.1 ") || !strings.Contains(stderr, "go1.27.1") {
 		t.Errorf("status = %d, calls = %s, stderr = %s", status, calls, stderr)
 	}
 }
@@ -295,7 +303,7 @@ func TestScanWithoutToolchainLine(t *testing.T) {
 	if linkErr != nil {
 		t.Fatal(linkErr)
 	}
-	want := "no toolchain line in " + filepath.Join(module, "go.mod")
+	want := "no 'toolchain goX.Y.Z' line found in " + filepath.Join(module, "go.mod")
 	if status := exitStatus(t, err); status != 1 || stdout != "" || !strings.Contains(stderr, want) {
 		t.Errorf("status = %d, stdout = %q, stderr = %s", status, stdout, stderr)
 	}

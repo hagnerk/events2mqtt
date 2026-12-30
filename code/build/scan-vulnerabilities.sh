@@ -65,15 +65,15 @@ if [ -z "$version" ]; then
 	gomod=$module/go.mod
 	version=$(sed -n 's/^toolchain go\([0-9][0-9.]*\) *$/\1/p' "$gomod") ||
 		fail "cannot read $gomod"
-	[ -n "$version" ] || fail "no toolchain line in $gomod"
+	[ -n "$version" ] || fail "no 'toolchain goX.Y.Z' line found in $gomod"
 fi
 
 tmp=$(mktemp -d) || fail "cannot create a temporary directory"
 trap 'rm -rf "$tmp"' EXIT
 trap 'exit 1' HUP INT TERM
 
-# +auto still lets a newer toolchain build govulncheck if it needs one.
-export GOTOOLCHAIN="go$version+auto"
+# The exact version, so that a newer toolchain line in go.mod does not replace it.
+export GOTOOLCHAIN="go$version"
 export CGO_ENABLED=0
 
 cd "$module"
@@ -83,7 +83,8 @@ used=$(go env GOVERSION) || fail "cannot run Go $version"
 echo "scan-vulnerabilities: ${govulncheck##*/}, $used, module $module" >&2
 (
 	unset GOOS GOARCH GOARM
-	GOBIN=$tmp go install "$govulncheck"
+	# +auto lets a newer toolchain build govulncheck if it needs one.
+	GOTOOLCHAIN=go$version+auto GOBIN=$tmp go install "$govulncheck"
 ) >&2 || fail "cannot install $govulncheck"
 
 pids=

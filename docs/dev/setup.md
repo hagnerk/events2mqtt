@@ -33,7 +33,7 @@ Claude does not have the Go toolchain or the broker in its own container: it rea
 
 ## The version of Go
 
-The `go` container runs the version of the `toolchain` line of `code/go.mod`, as the gates and the release do (see [releases.md](releases.md#the-version-of-go)). Its image starts from the first release of the minor version, and `GOTOOLCHAIN=auto` makes `go` download the declared one the first time it runs in `code/`. This needs the network, and the download is kept in the `go-path` volume. Outside of `code/`, `go` is the version of the image. To check the version in use, from the `infra/dev` directory:
+The `go` container runs the version of the `toolchain` line of `code/go.mod`, as the gates and the release do (see [releases.md](releases.md#the-version-of-go)). The version of its image is a floor: `go` never switches to an older version, so the image must not be newer than the `toolchain` line. `GOTOOLCHAIN=auto` makes `go` download the declared one the first time it runs in `code/`. This needs the network, and the download is kept in the `go-path` volume. Outside of `code/`, `go` is the version of the image. `gofmt` called directly is always the one of the image: from `code/`, use `go fmt`, or `"$(go env GOROOT)/bin/gofmt"`, instead. To check the version in use, from the `infra/dev` directory:
 
 ```sh
 docker compose exec -w /workspace/code go go version

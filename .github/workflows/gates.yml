@@ -35,7 +35,7 @@ jobs:
         run: |
           version=$(sed -n 's/^toolchain go\([0-9][0-9.]*\) *$/\1/p' go.mod)
           if [ -z "$version" ]; then
-            echo "no toolchain line in code/go.mod"
+            echo "no 'toolchain goX.Y.Z' line found in code/go.mod"
             exit 1
           fi
           echo "version=$version" >>"$GITHUB_OUTPUT"
@@ -44,6 +44,16 @@ jobs:
         with:
           go-version: ${{ steps.go.outputs.version }}
           cache-dependency-path: code/go.sum
+
+      - name: Check the Go version in use
+        env:
+          VERSION: ${{ steps.go.outputs.version }}
+        run: |
+          used=$(go env GOVERSION)
+          if [ "$used" != "go$VERSION" ]; then
+            echo "the Go in use is $used, but code/go.mod declares go$VERSION"
+            exit 1
+          fi
 
       - name: gofmt
         run: |

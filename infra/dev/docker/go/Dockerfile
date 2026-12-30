@@ -1,6 +1,7 @@
-# The toolchain line of code/go.mod decides which Go runs. The image holds the
-# first release of the minor version, and GOTOOLCHAIN=auto, which the official
-# image sets to local, lets go download the declared one. It is kept in /go.
+# The toolchain line of code/go.mod decides which Go runs: GOTOOLCHAIN=auto,
+# which the official image sets to local, lets go download it. It is kept in /go.
+# The version of the image is a floor, since go never switches to an older one:
+# the image must not be newer than the toolchain line.
 FROM golang:1.27.0
 
 ENV GOTOOLCHAIN=auto
