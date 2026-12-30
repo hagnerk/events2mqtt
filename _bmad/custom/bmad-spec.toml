@@ -1,0 +1,9 @@
+# Team overrides for bmad-spec (Events2mqtt).
+# GitHub is the source of truth for epics and stories (issue #7).
+
+[workflow]
+
+persistent_facts = [
+  "file:{project-root}/docs/dev/ticket-workflow.md",
+  "When a spec is broken into stories, each story becomes a GitHub issue of the milestone, or a sub-issue of the ticket the spec comes from, instead of an entry of stories.yaml. Show the list to the user before creating them.",
+]

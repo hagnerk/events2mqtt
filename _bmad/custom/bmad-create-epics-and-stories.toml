@@ -1,0 +1,9 @@
+# Team overrides for bmad-create-epics-and-stories (Events2mqtt).
+# GitHub is the source of truth for epics and stories (issue #7).
+
+[workflow]
+
+persistent_facts = [
+  "file:{project-root}/docs/dev/ticket-workflow.md",
+  "Epics are GitHub milestones and stories are GitHub issues. Read the existing ones with `gh` first, show the planned ones to the user, then create them on GitHub instead of writing an epics file.",
+]

@@ -1,6 +1,6 @@
 # Git workflow
 
-`master` holds the next version. Each ticket gets its own branch and its own pull request, on which the gates run (see [testing.md](testing.md#continuous-integration)). What changes from one case to another is the starting point of the branch and the target of the pull request:
+`master` holds the next version. Each ticket, once approved (see [ticket-workflow.md](ticket-workflow.md)), gets its own branch and its own pull request, on which the gates run (see [testing.md](testing.md#continuous-integration)). What changes from one case to another is the starting point of the branch and the target of the pull request:
 
 | Case | The branch starts from | The pull request targets |
 |---|---|---|
