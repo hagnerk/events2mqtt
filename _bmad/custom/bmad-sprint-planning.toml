@@ -1,0 +1,9 @@
+# Team overrides for bmad-sprint-planning (Events2mqtt).
+# GitHub is the source of truth for epics and stories (issue #7).
+
+[workflow]
+
+persistent_facts = [
+  "file:{project-root}/docs/dev/ticket-workflow.md",
+  "The status of the project is read from GitHub with `gh`: the open and closed issues of each milestone, their status label (`01-to_plan`, `02-to_develop`, `03-to_test`), their checkboxes and their pull requests. Do not generate or update sprint-status.yaml, which only holds the history of epic 1.",
+]
