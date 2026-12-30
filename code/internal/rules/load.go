@@ -197,6 +197,8 @@ type rawState struct {
 	// values holds each value of the payload: a string, a bool or a float64.
 	values  map[string]any
 	payload []byte
+	// bad is set when the payload could not be decoded.
+	bad bool
 }
 
 // builder accumulates the decoded items and the errors.
@@ -555,17 +557,17 @@ func (b *builder) decodeStates(f int, path string, e *entry) rawStates {
 		spath := fmt.Sprintf(`%s, key "states", state %q`, path, st.key)
 		raw := rawState{name: scalar{v: st.key, line: st.k.Line, set: true}, values: map[string]any{}}
 		keys, ok, clean := b.mapping(f, st.v, spath, nil, false)
-		s.bad = s.bad || !ok || !clean
-		if ok && clean && len(keys) == 0 {
+		raw.bad = !ok || !clean
+		if !raw.bad && len(keys) == 0 {
 			b.errorf(f, st.k.Line, spath, "a state needs at least one key")
-			s.bad = true
+			raw.bad = true
 		}
 		payload := map[string]any{}
 		for _, k := range keys {
 			sent, value, ok := payloadValue(k.v)
 			if !ok {
 				b.errorf(f, k.v.Line, spath, "key %q: a value must be a string, a boolean or a finite number", k.key)
-				s.bad = true
+				raw.bad = true
 				continue
 			}
 			payload[k.key], raw.values[k.key] = sent, value
@@ -574,8 +576,9 @@ func (b *builder) decodeStates(f int, path string, e *entry) rawStates {
 		data, err := json.Marshal(payload)
 		if err != nil {
 			b.errorf(f, st.k.Line, spath, "cannot encode the payload: %v", err)
-			s.bad = true
+			raw.bad = true
 		}
+		s.bad = s.bad || raw.bad
 		raw.payload = data
 		s.items = append(s.items, raw)
 	}

@@ -92,7 +92,7 @@ type OutputDef struct {
 	MinOn  time.Duration
 	MinOff time.Duration
 	// Observed names the input that reports the actuator's state, or is
-	// empty.
+	// empty. Its field is a key of every state.
 	Observed string
 	Policies []PolicyDef
 	// Value names the number input or derived state a value output publishes.

@@ -544,8 +544,6 @@ func TestOutputRules(t *testing.T) {
 		{"min_on zero", "topic: t\n    default: OFF\n    min_on: 0s", `key "min_on" must be greater than 0`},
 		{"min_off bad", "topic: t\n    default: OFF\n    min_off: x", `is not a Go duration`},
 		{"observed unknown", "topic: t\n    default: OFF\n    observed: nope", `"nope" is not a declared input`},
-		{"observed type", "topic: t\n    default: OFF\n    observed: pir", `input "pir" must be a string`},
-		{"observed values", "topic: t\n    default: OFF\n    observed: mode", `must include ON and OFF`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

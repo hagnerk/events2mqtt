@@ -109,3 +109,54 @@ func TestStatesErrorsAllReported(t *testing.T) {
 		`f.yaml:12: output "o", policy "p": unknown name nope (expression 1:1)`,
 	)
 }
+
+const observedHead = `inputs:
+  select: {topic: t/1, field: sel, type: string, values: [x, y]}
+  free: {topic: t/1, field: sel, type: string}
+  flag: {topic: t/1, field: flag, type: bool}
+  level: {topic: t/1, field: level, type: number}
+outputs:
+`
+
+func TestObservedStatesAccepted(t *testing.T) {
+	for _, tc := range []struct{ name, input, states string }{
+		{"string", "select", "{a: {sel: x}, b: {sel: y}}"},
+		{"shared value", "select", "{a: {sel: x, k: 1}, b: {sel: x, k: 2}, c: {sel: y}}"},
+		{"free string", "free", "{a: {sel: anything}, b: {sel: else}}"},
+		{"bool", "flag", "{a: {flag: true}, b: {flag: false}}"},
+		{"number", "level", "{a: {level: 1}, b: {level: 2.5}}"},
+		{"ON and OFF", "free", "{a: {sel: ON}, b: {sel: OFF}}"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, errs := load(t, observedHead+"  o: {topic: t, default: a, observed: "+tc.input+", states: "+tc.states+"}\n", nil)
+			wantErrors(t, errs)
+		})
+	}
+}
+
+func TestObservedStatesRefusals(t *testing.T) {
+	const p = `f.yaml:7: output "o": key "observed": `
+	for _, tc := range []struct {
+		name, input, states string
+		want                []string
+	}{
+		{"unknown input", "nope", "{a: {sel: x}, b: {sel: y}}", []string{p + `"nope" is not a declared input`}},
+		{"missing key", "select", "{a: {sel: x}, b: {other: y}}", []string{p + `state "b" has no key "sel", the field of input "select"`}},
+		{"string for bool", "flag", `{a: {flag: true}, b: {flag: "false"}}`, []string{p + `state "b": key "flag" is a string, but input "flag" is a bool`}},
+		{"string for number", "level", `{a: {level: "1"}, b: {level: 2}}`, []string{p + `state "a": key "level" is a string, but input "level" is a number`}},
+		{"bool for string", "free", "{a: {sel: true}, b: {sel: y}}", []string{p + `state "a": key "sel" is a bool, but input "free" is a string`}},
+		{"all equal", "select", "{a: {sel: x, k: 1}, b: {sel: x, k: 2}}", []string{p + `every state has the same "sel", so input "select" cannot tell them apart`}},
+		{"undeclared values", "select", "{a: {sel: z}, b: {sel: w}}", []string{
+			p + `state "a": "z" is not one of the values of input "select" (x, y)`,
+			p + `state "b": "w" is not one of the values of input "select" (x, y)`,
+		}},
+		{"bad state reported once", "select", "{a: {sel: null}, b: {sel: y}}", []string{
+			`f.yaml:7: output "o", key "states", state "a": key "sel": a value must be a string, a boolean or a finite number`,
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, errs := load(t, observedHead+"  o: {topic: t, default: a, observed: "+tc.input+", states: "+tc.states+"}\n", nil)
+			wantErrors(t, errs, tc.want...)
+		})
+	}
+}

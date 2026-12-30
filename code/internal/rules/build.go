@@ -789,8 +789,10 @@ func (b *builder) checkValue(o *rawOutput, path string, schema engine.Schema) bo
 	return false
 }
 
-// checkObserved checks that observed names a string input reporting ON and
-// OFF.
+// checkObserved checks that the reports of the input named by observed can be
+// compared with the states: the key named like the input's field is in every
+// state, with the input's type and values that are not all equal, and the
+// declared values of the input include them all.
 func (b *builder) checkObserved(o *rawOutput, path string, inputs map[string]engine.InputDef) bool {
 	name := o.observed.v
 	in, found := inputs[name]
@@ -799,12 +801,50 @@ func (b *builder) checkObserved(o *rawOutput, path string, inputs map[string]eng
 		return false
 	case !found:
 		b.errorf(o.file, o.observed.line, path, "key \"observed\": %q is not a declared input", name)
-	case in.Kind != engine.KindString:
-		b.errorf(o.file, o.observed.line, path, "key \"observed\": input %q must be a string, found %s", name, in.Kind)
-	case !slices.Contains(in.Values, "ON") || !slices.Contains(in.Values, "OFF"):
-		b.errorf(o.file, o.observed.line, path, "key \"observed\": the values of input %q must include ON and OFF", name)
-	default:
-		return true
+		return false
 	}
-	return false
+	ok := true
+	report := func(format string, args ...any) {
+		b.errorf(o.file, o.observed.line, path, "key \"observed\": "+format, args...)
+		ok = false
+	}
+	// A state that could not be decoded is already reported and left out; the
+	// values are only compared with each other when none is.
+	var values []any
+	complete := true
+	for _, st := range o.states.items {
+		if st.bad {
+			complete = false
+			continue
+		}
+		value, has := st.values[in.Field]
+		switch {
+		case !has:
+			report("state %q has no key %q, the field of input %q", st.name.v, in.Field, name)
+			complete = false
+		case valueKind(value) != in.Kind:
+			report("state %q: key %q is a %s, but input %q is a %s", st.name.v, in.Field, valueKind(value), name, in.Kind)
+			complete = false
+		default:
+			values = append(values, value)
+			if s, isString := value.(string); isString && len(in.Values) > 0 && !slices.Contains(in.Values, s) {
+				report("state %q: %q is not one of the values of input %q (%s)", st.name.v, s, name, strings.Join(in.Values, ", "))
+			}
+		}
+	}
+	if complete && len(values) > 1 && !slices.ContainsFunc(values, func(v any) bool { return v != values[0] }) {
+		report("every state has the same %q, so input %q cannot tell them apart", in.Field, name)
+	}
+	return ok
+}
+
+// valueKind is the kind of a payload value.
+func valueKind(v any) engine.Kind {
+	switch v.(type) {
+	case bool:
+		return engine.KindBool
+	case float64:
+		return engine.KindNumber
+	}
+	return engine.KindString
 }

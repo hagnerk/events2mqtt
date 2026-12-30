@@ -169,6 +169,11 @@ func Step(c *Compiled, state State, now time.Time, trigger Trigger) (State, Resu
 	}
 
 	// 4 and 5. Outputs and publications.
+	// observed compares the key of a state named like the input's field.
+	fields := map[string]string{}
+	for _, in := range c.inputs {
+		fields[in.Name] = in.Field
+	}
 	_, reconnect := trigger.(Reconnect)
 	for _, o := range c.outputs {
 		cur := work.outputs[o.Name]
@@ -278,11 +283,14 @@ func Step(c *Compiled, state State, now time.Time, trigger Trigger) (State, Resu
 		if inspect {
 			continue
 		}
+		// An output with no command yet publishes because it differs from
+		// desired, so observed is only compared with a commanded state.
+		commanded, _ := o.state(cur.commanded)
 		reason := ""
 		switch {
 		case cur.commanded != desired:
 			reason = "changed"
-		case o.Observed != "" && reported[o.Observed] && work.inputs[o.Observed].Value != cur.commanded:
+		case o.Observed != "" && reported[o.Observed] && work.inputs[o.Observed].Value != commanded.Values[fields[o.Observed]]:
 			reason = "observed"
 		case reconnect:
 			reason = "reconnect"
