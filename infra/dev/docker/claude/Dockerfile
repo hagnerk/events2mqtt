@@ -1,9 +1,9 @@
 FROM spydemon/claude:1.0
 
-# SSH client so that Claude can connect to the other dev containers, and the tools the
-# GitHub App token script relies on.
+# SSH client so that Claude can connect to the other dev containers, the tools the
+# GitHub App token script relies on, and Python for the scripts Claude runs while working.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends openssh-client openssl jq curl \
+    && apt-get install -y --no-install-recommends openssh-client openssl jq curl python3 \
     && rm -rf /var/lib/apt/lists/*
 
 # Gitleaks, required by the pre-commit hook to block commits containing secrets.
