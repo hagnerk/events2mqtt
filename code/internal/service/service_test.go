@@ -50,7 +50,7 @@ outputs:
       ON: {state: ON}
       OFF: {state: OFF}
     default: OFF
-    min_on: 5m
+    min_duration: {ON: 5m}
     policies:
       - name: demand
         when: valve == "heat"
@@ -353,7 +353,7 @@ func TestDeadlineReleasesAHold(t *testing.T) {
 	h.expect(boilerOff, lightOff)
 	h.client.deliver("t/valve", `{"state":"heat"}`, false)
 	h.expect(boilerOn)
-	h.client.deliver("t/valve", `{"state":"idle"}`, false) // held for min_on
+	h.client.deliver("t/valve", `{"state":"idle"}`, false) // held by the duration of ON
 	want := start.Add(5 * time.Minute)
 	waitFor(t, "the hold deadline", func() bool {
 		at, ok := h.clock.NextDeadline()

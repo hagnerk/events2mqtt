@@ -45,7 +45,7 @@ outputs:
       ON: {state: ON}
       OFF: {state: OFF}
     default: OFF
-    min_on: 10m
+    min_duration: {ON: 10m}
     policies:
       - {name: recent-motion, when: recent, state: ON}
       - {name: switch, when: 'level == "on"', state: ON}
@@ -223,7 +223,7 @@ func TestExplainShowsHold(t *testing.T) {
 	z := paris(t)
 	now := time.Date(2026, 10, 18, 12, 0, 0, 0, z)
 	e := newInspectEnv(t, now)
-	// Commanded ON a minute ago and motion is long gone: min_on holds it.
+	// Commanded ON a minute ago and motion is long gone: the duration of ON holds it.
 	e.save(t, z, engine.Snapshot{
 		Inputs:  map[string]engine.Entry{"pir": {Value: false, ChangedAt: now.Add(-time.Hour)}},
 		Outputs: map[string]engine.Entry{"lamp": {Value: "ON", ChangedAt: now.Add(-time.Minute)}},

@@ -3,6 +3,7 @@ package rules
 import (
 	"reflect"
 	"testing"
+	"time"
 )
 
 const statesHead = `inputs:
@@ -56,6 +57,7 @@ func TestStatesAccepted(t *testing.T) {
 func TestStatesRefusals(t *testing.T) {
 	const p = `f.yaml:4: output "o": `
 	const s = `f.yaml:4: output "o", key "states"`
+	const d = `f.yaml:4: output "o", key "min_duration": `
 	value := func(key string) string {
 		return s + `, state "a": key "` + key + `": a value must be a string, a boolean or a finite number`
 	}
@@ -79,8 +81,16 @@ func TestStatesRefusals(t *testing.T) {
 		{"date value", "default: a, states: {a: {k: 2026-01-01}, b: {k: y}}", value("k")},
 		{"unknown default", "default: c, " + twoStates, p + `key "default": "c" is not a declared state (a, b)`},
 		{"unknown policy state", "default: a, " + twoStates + ", policies: [{name: p, when: pir, state: c}]", `f.yaml:4: output "o", policy "p": key "state": "c" is not a declared state (a, b)`},
-		{"min_on", "default: a, min_on: 5m, " + twoStates, p + `key "min_on" is only allowed when the states are exactly ON and OFF`},
-		{"min_off with a third state", "default: ON, min_off: 5m, states: {ON: {k: x}, OFF: {k: y}, AUTO: {k: z}}", p + `key "min_off" is only allowed when the states are exactly ON and OFF`},
+		{"min_on", "default: a, min_on: 5m, " + twoStates, p + `unknown key "min_on"`},
+		{"min_off with ON and OFF states", "default: ON, min_off: 5m, states: {ON: {k: x}, OFF: {k: y}}", p + `unknown key "min_off"`},
+		{"duration of an undeclared state", "default: a, min_duration: {auto: 5m}, " + twoStates, p + `key "min_duration": "auto" is not a declared state (a, b)`},
+		{"zero duration", "default: a, min_duration: {a: 0s}, " + twoStates, d + `key "a" must be greater than 0`},
+		{"negative duration", "default: a, min_duration: {a: -1m}, " + twoStates, d + `key "a" must be greater than 0`},
+		{"bad duration", "default: a, min_duration: {b: x}, " + twoStates, d + `key "b": "x" is not a Go duration such as 30s or 5m`},
+		{"empty duration", "default: a, min_duration: {b: }, " + twoStates, d + `key "b": "" is not a Go duration such as 30s or 5m`},
+		{"duration not a scalar", "default: a, min_duration: {b: [5m]}, " + twoStates, d + `key "b": expected a scalar, found a sequence`},
+		{"duration given twice", "default: a, min_duration: {a: 5m, a: 6m}, " + twoStates, d + `duplicate key "a" (first at line 4)`},
+		{"min_duration not a mapping", "default: a, min_duration: 5m, " + twoStates, d + `expected a mapping, found a scalar`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, errs := load(t, statesHead+"  o: {topic: t, "+tc.keys+"}\n", nil)
@@ -99,15 +109,42 @@ func TestStatesErrorsAllReported(t *testing.T) {
       b: {}
     policies:
       - {name: p, when: nope, state: d}
+    min_off: 5m
+    min_duration:
+      auto: x
+      a: 0s
 `, nil)
 	wantErrors(t, errs,
 		`f.yaml:6: output "o": key "default": "c" is not a declared state (a, b)`,
-		`f.yaml:7: output "o": key "min_on" is only allowed when the states are exactly ON and OFF`,
+		`f.yaml:7: output "o": unknown key "min_on"`,
 		`f.yaml:9: output "o", key "states", state "a": key "k": a value must be a string, a boolean or a finite number`,
 		`f.yaml:10: output "o", key "states", state "b": a state needs at least one key`,
 		`f.yaml:12: output "o", policy "p": key "state": "d" is not a declared state (a, b)`,
 		`f.yaml:12: output "o", policy "p": unknown name nope (expression 1:1)`,
+		`f.yaml:13: output "o": unknown key "min_off"`,
+		`f.yaml:15: output "o": key "min_duration": "auto" is not a declared state (a, b)`,
+		`f.yaml:15: output "o", key "min_duration": key "auto": "x" is not a Go duration such as 30s or 5m`,
+		`f.yaml:16: output "o", key "min_duration": key "a" must be greater than 0`,
 	)
+}
+
+func TestMinDurationAccepted(t *testing.T) {
+	c, errs := load(t, statesHead+`  o:
+    topic: t
+    default: a
+    states: {a: {k: x}, b: {k: y}, c: {k: z}}
+    min_duration: {c: 1h30m, a: 10s}
+`, nil)
+	wantErrors(t, errs)
+	if c == nil {
+		return
+	}
+	got := c.Outputs()[0].States
+	for i, want := range []time.Duration{10 * time.Second, 0, 90 * time.Minute} {
+		if got[i].MinDuration != want {
+			t.Errorf("state %s: minimum duration %v, want %v", got[i].Name, got[i].MinDuration, want)
+		}
+	}
 }
 
 const observedHead = `inputs:

@@ -74,7 +74,7 @@ func TestDocumentedThermostat(t *testing.T) {
 	demand := func(state string) engine.Message {
 		return engine.Message{Topic: "zigbee2mqtt/thermostat-bureau", Payload: []byte(`{"running_state":"` + state + `"}`)}
 	}
-	// The steps are an hour apart, past min_on and min_off.
+	// The steps are an hour apart, past the minimum durations.
 	for i, step := range []struct {
 		trigger engine.Trigger
 		want    string

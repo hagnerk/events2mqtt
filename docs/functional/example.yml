@@ -175,8 +175,9 @@ outputs:
       ON: {state: ON}
       OFF: {state: OFF}
     default: OFF
-    min_on: 5m                        # protection against short cycling
-    min_off: 5m
+    min_duration:                     # protection against short cycling
+      ON: 5m
+      OFF: 5m
     policies:
       - name: frost-protection
         when: frost_risk

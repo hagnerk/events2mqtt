@@ -207,7 +207,7 @@ func TestBoilerIsCutOffAtNightAndExplained(t *testing.T) {
 	obs.expectCommand(`{"state":"OFF"}`)
 
 	// Someone is in the kitchen and a valve requests heat in a warm room. The
-	// boiler was commanded OFF at 20:00, so min_off holds it until 20:05.
+	// boiler was commanded OFF at 20:00, so the duration of OFF holds it until 20:05.
 	obs.send("zigbee2mqtt/pir_kitchen", `{"occupancy":true}`)
 	obs.send("zigbee2mqtt/trv_living_room", `{"running_state":"heat","local_temperature":19.5}`)
 	waitForDeadline(t, clk, clk.Now().Add(5*time.Minute))

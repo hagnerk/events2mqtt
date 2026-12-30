@@ -41,7 +41,7 @@ func TestV1StateFileAndNamedStates(t *testing.T) {
 		return c, s, append(warns, more...)
 	}
 
-	c, s, warns := restore("{topic: t, states: {ON: {state: ON}, OFF: {state: OFF}}, default: OFF, min_on: 5m}")
+	c, s, warns := restore("{topic: t, states: {ON: {state: ON}, OFF: {state: OFF}}, default: OFF, min_duration: {ON: 5m}}")
 	if len(warns) != 0 {
 		t.Fatal(warns)
 	}

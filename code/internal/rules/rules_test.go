@@ -105,7 +105,7 @@ func TestReferenceFile(t *testing.T) {
 		}
 	}
 	boiler := c.Outputs()[0]
-	if boiler.Name != "boiler" || boiler.Observed != "boiler_relay_state" || boiler.MinOn != 5*time.Minute || len(boiler.Policies) != 4 {
+	if boiler.Name != "boiler" || boiler.Observed != "boiler_relay_state" || boiler.States[0].MinDuration != 5*time.Minute || boiler.States[1].MinDuration != 5*time.Minute || len(boiler.Policies) != 4 {
 		t.Errorf("boiler = %+v", boiler)
 	}
 	if l := c.Latches()[0]; l.Name != "kitchen_a" || l.ResetAfter != 3*time.Hour || len(l.Transitions) != 2 || l.Events[0].Equals != "single" {
@@ -142,7 +142,7 @@ func summary(c *engine.Compiled) string {
 		}
 	}
 	for _, o := range c.Outputs() {
-		fmt.Fprintf(&b, "output %s %s %s %v %v %s\n", o.Name, o.Topic, o.Default, o.MinOn, o.MinOff, o.Observed)
+		fmt.Fprintf(&b, "output %s %s %s %v %s\n", o.Name, o.Topic, o.Default, o.States, o.Observed)
 		for _, p := range o.Policies {
 			fmt.Fprintf(&b, "  %s %q %s\n", p.Name, p.When.Source, p.State)
 		}
@@ -541,8 +541,6 @@ func TestOutputRules(t *testing.T) {
 		{"no policy name", "topic: t\n    default: OFF\n    policies:\n      - {when: pir, state: ON}", `output "o", policy 1: missing key "name"`},
 		{"when not bool", "topic: t\n    default: OFF\n    policies:\n      - {name: p, when: temp, state: ON}", `key "when" must be a bool expression, found number`},
 		{"missing when", "topic: t\n    default: OFF\n    policies:\n      - {name: p, state: ON}", `missing key "when"`},
-		{"min_on zero", "topic: t\n    default: OFF\n    min_on: 0s", `key "min_on" must be greater than 0`},
-		{"min_off bad", "topic: t\n    default: OFF\n    min_off: x", `is not a Go duration`},
 		{"observed unknown", "topic: t\n    default: OFF\n    observed: nope", `"nope" is not a declared input`},
 	}
 	for _, tt := range tests {
@@ -556,7 +554,7 @@ func TestOutputRules(t *testing.T) {
 func TestObservedAccepted(t *testing.T) {
 	_, errs := load(t, base+`  relay: {topic: r, field: state, type: string, values: [ON, OFF]}
 outputs:
-  o: {topic: t, states: {ON: {state: ON}, OFF: {state: OFF}}, default: OFF, observed: relay, min_on: 5m, min_off: 1m}
+  o: {topic: t, states: {ON: {state: ON}, OFF: {state: OFF}}, default: OFF, observed: relay, min_duration: {ON: 5m, OFF: 1m}}
 `, nil)
 	if errs != nil {
 		t.Fatal(errs)

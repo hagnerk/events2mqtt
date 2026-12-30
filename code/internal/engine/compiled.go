@@ -68,6 +68,9 @@ type StateDef struct {
 	// Payload is the JSON object sent for this state, with its keys in
 	// alphabetical order. It is encoded once, at load.
 	Payload []byte
+	// MinDuration is how long the output keeps this state before it may
+	// change to another one; 0 when unset.
+	MinDuration time.Duration
 }
 
 // PolicyDef is one output policy: when When is true the output takes State.
@@ -87,17 +90,13 @@ type OutputDef struct {
 	States []StateDef
 	// Default is the name of a state.
 	Default string
-	// MinOn and MinOff are 0 when unset, and always unless the states are ON
-	// and OFF.
-	MinOn  time.Duration
-	MinOff time.Duration
 	// Observed names the input that reports the actuator's state, or is
 	// empty. Its field is a key of every state.
 	Observed string
 	Policies []PolicyDef
 	// Value names the number input or derived state a value output publishes.
-	// It is empty for a state output; when it is set, States, Default, MinOn,
-	// MinOff, Observed and Policies are unset.
+	// It is empty for a state output; when it is set, States, Default,
+	// Observed and Policies are unset.
 	Value string
 	// Field is the JSON key of the payload of a value output.
 	Field string

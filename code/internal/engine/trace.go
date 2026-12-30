@@ -31,7 +31,7 @@ type Trace struct {
 	// "none".
 	Current  string
 	Policies []PolicyTrace
-	// HeldUntil is the instant a min_on or min_off hold ends, when the
+	// HeldUntil is the instant a min_duration hold ends, when the
 	// decision was held back; Desired then is the held (commanded) state. It
 	// is the zero time when nothing was held.
 	HeldUntil time.Time

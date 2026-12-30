@@ -170,14 +170,31 @@ type rawPolicy struct {
 
 type rawOutput struct {
 	head
-	topic, def, observed, minOn, minOff scalar
+	topic, def, observed scalar
 	// value, field and refresh belong to a value output.
 	value, field, refresh scalar
 	policies              []rawPolicy
 	// policiesKey says whether, and where, the policies key is written.
 	policiesKey scalar
-	// states belongs to a state output.
-	states rawStates
+	// states and minDuration belong to a state output.
+	states      rawStates
+	minDuration rawMinDuration
+}
+
+// rawMinDuration is the decoded min_duration key of an output.
+type rawMinDuration struct {
+	line int
+	set  bool
+	// bad is set when the key or one of its values could not be decoded.
+	bad   bool
+	items []rawStateDuration
+}
+
+// rawStateDuration is one entry of min_duration. The line of value is the one
+// of the state name.
+type rawStateDuration struct {
+	state string
+	value scalar
 }
 
 // rawStates is the decoded states key of an output.
@@ -517,16 +534,19 @@ func (b *builder) decodeOutput(f int, it entry) {
 	path := fmt.Sprintf("output %q", it.key)
 	o := &rawOutput{head: head{name: it.key, file: f, line: it.k.Line}}
 	b.outputs = append(b.outputs, o)
-	m, ok, _ := b.mapping(f, it.v, path, []string{"topic", "states", "default", "observed", "min_on", "min_off", "policies", "value", "field", "refresh"}, false)
+	m, ok, _ := b.mapping(f, it.v, path, []string{"topic", "states", "default", "observed", "min_duration", "policies", "value", "field", "refresh"}, false)
 	if !ok {
 		o.bad = true
 		return
 	}
 	good := true
-	b.fields(f, m, path, &good, []string{"topic", "default", "observed", "min_on", "min_off", "value", "field", "refresh"},
-		[]*scalar{&o.topic, &o.def, &o.observed, &o.minOn, &o.minOff, &o.value, &o.field, &o.refresh})
+	b.fields(f, m, path, &good, []string{"topic", "default", "observed", "value", "field", "refresh"},
+		[]*scalar{&o.topic, &o.def, &o.observed, &o.value, &o.field, &o.refresh})
 	if e := find(m, "states"); e != nil {
 		o.states = b.decodeStates(f, path, e)
+	}
+	if e := find(m, "min_duration"); e != nil {
+		o.minDuration = b.decodeMinDuration(f, path, e)
 	}
 	if e := find(m, "policies"); e != nil {
 		o.policiesKey = scalar{line: e.k.Line, set: true}
@@ -583,6 +603,24 @@ func (b *builder) decodeStates(f int, path string, e *entry) rawStates {
 		s.items = append(s.items, raw)
 	}
 	return s
+}
+
+// decodeMinDuration reads the min_duration key of an output. Like the states, a
+// problem marks the key bad, not the output.
+func (b *builder) decodeMinDuration(f int, path string, e *entry) rawMinDuration {
+	m := rawMinDuration{line: e.k.Line, set: true}
+	path += `, key "min_duration"`
+	entries, ok, clean := b.mapping(f, e.v, path, nil, false)
+	m.bad = !ok || !clean
+	for _, en := range entries {
+		value, ok := b.scalar(f, entries, en.key, path)
+		if !ok {
+			m.bad = true
+			continue
+		}
+		m.items = append(m.items, rawStateDuration{state: en.key, value: value})
+	}
+	return m
 }
 
 // payloadValue reads one value of a payload from its YAML tag. sent is what is

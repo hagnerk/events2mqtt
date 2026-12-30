@@ -608,17 +608,12 @@ func (b *builder) buildOutputs(schema engine.Schema, derivedNames map[string]boo
 		states, sok := b.buildStates(o, path)
 		def.States = states
 		ok = ok && sok
+		ok = b.buildMinDuration(o, path, def.States) && ok
 		if b.required(o.head, path, o.def, "default") {
 			ok = b.checkStateName(o, path, "default", o.def) && ok
 		} else {
 			ok = false
 		}
-		ok = b.checkHoldStates(o, path) && ok
-		var dok bool
-		def.MinOn, dok = b.duration(o.head, path, "min_on", o.minOn)
-		ok = ok && dok
-		def.MinOff, dok = b.duration(o.head, path, "min_off", o.minOff)
-		ok = ok && dok
 		if o.observed.set {
 			ok = b.checkObserved(o, path, inputs) && ok
 		}
@@ -709,22 +704,18 @@ func (b *builder) checkStateName(o *rawOutput, path, key string, s scalar) bool 
 	return false
 }
 
-// checkHoldStates refuses min_on and min_off unless the states are exactly ON
-// and OFF, the ones they are defined for.
-func (b *builder) checkHoldStates(o *rawOutput, path string) bool {
-	names := stateNames(o)
-	slices.Sort(names)
-	if !o.states.mapping || slices.Equal(names, []string{"OFF", "ON"}) {
-		return true
-	}
-	ok := true
-	for _, k := range []struct {
-		key string
-		s   scalar
-	}{{"min_on", o.minOn}, {"min_off", o.minOff}} {
-		if k.s.set {
-			b.errorf(o.file, k.s.line, path, "key %q is only allowed when the states are exactly ON and OFF", k.key)
-			ok = false
+// buildMinDuration checks that min_duration gives a duration to declared states
+// only, and sets it on the states of defs.
+func (b *builder) buildMinDuration(o *rawOutput, path string, defs []engine.StateDef) bool {
+	ok := !o.minDuration.bad
+	for _, it := range o.minDuration.items {
+		declared := b.checkStateName(o, path, "min_duration", scalar{v: it.state, line: it.value.line})
+		d, dok := b.duration(o.head, path+`, key "min_duration"`, it.state, it.value)
+		ok = ok && declared && dok
+		for i := range defs {
+			if defs[i].Name == it.state {
+				defs[i].MinDuration = d
+			}
 		}
 	}
 	return ok
@@ -746,7 +737,7 @@ func (b *builder) buildValueOutput(o *rawOutput, path string, schema engine.Sche
 	for _, k := range []struct {
 		key string
 		s   scalar
-	}{{"states", scalar{line: o.states.line, set: o.states.set}}, {"default", o.def}, {"policies", o.policiesKey}, {"min_on", o.minOn}, {"min_off", o.minOff}, {"observed", o.observed}} {
+	}{{"states", scalar{line: o.states.line, set: o.states.set}}, {"default", o.def}, {"policies", o.policiesKey}, {"min_duration", scalar{line: o.minDuration.line, set: o.minDuration.set}}, {"observed", o.observed}} {
 		if k.s.set {
 			b.errorf(o.file, k.s.line, path, "key %q is not allowed with \"value\"", k.key)
 			ok = false

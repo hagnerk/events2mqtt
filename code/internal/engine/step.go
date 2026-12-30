@@ -263,12 +263,9 @@ func Step(c *Compiled, state State, now time.Time, trigger Trigger) (State, Resu
 			tr.Policies = append(tr.Policies, pt)
 		}
 		if cur.commanded != "" && desired != cur.commanded {
-			// AD-8: min_on / min_off hold a change of the commanded state.
-			min := o.MinOff
-			if cur.commanded == "ON" {
-				min = o.MinOn
-			}
-			if until := cur.changedAt.Add(min); min > 0 && now.Before(until) {
+			// AD-8: the minimum duration of the commanded state holds its change.
+			held, _ := o.state(cur.commanded)
+			if until := cur.changedAt.Add(held.MinDuration); held.MinDuration > 0 && now.Before(until) {
 				desired = cur.commanded
 				ctx.report(until)
 				tr.HeldUntil = until
