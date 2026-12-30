@@ -177,7 +177,7 @@ Commands:
   explain <output>  Show how each policy of an output evaluates.
   help              Show this help.
 
-Settings come from EVENTS2MQTT_* environment variables (see README.md).
+Settings come from EVENTS2MQTT_* environment variables (see docs/functional/settings.md).
 
 Exit codes: 0 success, 1 validation or runtime error, 2 usage error.
 `, Version)

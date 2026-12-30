@@ -1,6 +1,6 @@
 # Rule configuration
 
-The rules are written in YAML, in one file or in a `conf.d/` directory. `events2mqtt check [path]` validates them (see the README); [example.yml](example.yml) is a complete reference configuration, and [expressions.md](expressions.md) describes the expression language.
+The rules are written in YAML, in one file or in a `conf.d/` directory. `events2mqtt check [path]` validates them (see [commands.md](commands.md)); [example.yml](example.yml) is a complete reference configuration, and [expressions.md](expressions.md) describes the expression language.
 
 ## Files and `conf.d/`
 
@@ -135,14 +135,10 @@ A bad payload gives one warning for each input mapped to the topic. The engine r
 
 The `since()` history of an input, a latch or a derived state survives a restart. The state file also holds the last value of every derived state, so a derived value that changed while the service was down is seen as a transition by the first evaluation after the restart, and `since()` counts from that evaluation. A state file written by an older version has no derived values and loads without a warning; the first evaluation then sees no transition.
 
-An input that has never received a valid message is `nil` (see `expressions.md`).
-
-## Behavior tests
-
-The behavior of the engine is tested with YAML fixtures under `code/internal/scenario/testdata/`, replayed by `go test ./internal/scenario` under a simulated clock. They are never part of a rule configuration. A fixture holds `settings`, `config` and `scenarios`. A scenario has `name`, optional `skip` (a reason; the scenario is reported as skipped), `at`, `given`, `events`, `expect` and `then`. A `then` step has `at`, `set` (input values sent as messages), `events` and `expect`.
+An input that has never received a valid message is `nil` (see [expressions.md](expressions.md)).
 
 ## Persisted state
 
-The state lives in `EVENTS2MQTT_STATE_FILE`, a JSON file with a `version` field. `run` is the only command that writes it, after every step that changes the state and when it stops, never in dry-run; `status` and `explain` only read it. The file holds the value and `changed_at` of every input that was seen, every latch that changed and every output that was commanded (the commanded state for an output) every `since()` instant as `{name, value, at}` and the last value of every derived state as `{name, value}`. Instants are RFC 3339 with the offset of the effective time zone. A never-seen input is absent. The writer replaces the file atomically (temporary file, fsync, rename), so `status` and `explain` never read a half-written file. When the rename is refused (a single-file bind mount: `EBUSY`, `EXDEV`) it rewrites the file in place with an fsync, which is not crash-safe: a crash during that write can leave a truncated file, read as unreadable at the next start. A file with an unknown `version` is copied to `<state file>.bak-v<version>` before the first save overwrites it. At startup `run` removes the `<state file>.tmp-*` files a crash left behind. See the README for the details of `run`.
+The state lives in `EVENTS2MQTT_STATE_FILE`, a JSON file with a `version` field. `run` is the only command that writes it, after every step that changes the state and when it stops, never in dry-run; `status` and `explain` only read it. The file holds the value and `changed_at` of every input that was seen, every latch that changed and every output that was commanded (the commanded state for an output) every `since()` instant as `{name, value, at}` and the last value of every derived state as `{name, value}`. Instants are RFC 3339 with the offset of the effective time zone. A never-seen input is absent. The writer replaces the file atomically (temporary file, fsync, rename), so `status` and `explain` never read a half-written file. When the rename is refused (a single-file bind mount: `EBUSY`, `EXDEV`) it rewrites the file in place with an fsync, which is not crash-safe: a crash during that write can leave a truncated file, read as unreadable at the next start. A file with an unknown `version` is copied to `<state file>.bak-v<version>` before the first save overwrites it. At startup `run` removes the `<state file>.tmp-*` files a crash left behind. See [commands.md](commands.md#run) for the details of `run`.
 
 At load, an entry that no longer matches the rules (unknown name, undeclared latch value, changed input type) is dropped with one warning and the rest is kept. An unreadable file or an unknown version gives a warning and an empty start. A restored value has no age limit.

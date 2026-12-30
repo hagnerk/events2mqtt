@@ -19,7 +19,7 @@ Derived states, latch `when` conditions and output policy `when` conditions are 
 | `time_between("23:00", "06:00")` | `true` while the local time of day is in the range, start included and end excluded. A range may cross midnight. Both arguments must be two-digit `HH:MM` literals and must differ. |
 | `sun_below_horizon(offset)` | `true` while the sun is below the horizon at the configured coordinates. The optional `offset` is a duration literal shorter than 24h, added to every sunrise and sunset: `"-20m"` makes the night start 20 minutes before sunset and end 20 minutes before sunrise. In a polar day or night there is no transition. Needs `EVENTS2MQTT_LATITUDE` and `EVENTS2MQTT_LONGITUDE`. |
 
-`time_between` and `sun_below_horizon` read the time zone resolved from `EVENTS2MQTT_TIMEZONE` (see the README).
+`time_between` and `sun_below_horizon` read the time zone resolved from `EVENTS2MQTT_TIMEZONE` (see [settings.md](settings.md#time-zone)).
 
 The time functions and the comparisons of `since(...)` also tell the engine when their result will change, so the rules are evaluated again at that instant without waiting for a message (see "Time deadlines" in configuration.md). `since(x, true) < duration("3m")` flips three minutes after `x` stopped being true; `<=` and `>` flip one nanosecond later. `time_between` flips at its bounds, in the zone, and `sun_below_horizon` at the next sunrise or sunset.
 
