@@ -25,6 +25,9 @@ derived:
 outputs:
   boiler:
     topic: t/boiler/set
+    states:
+      ON: {state: ON}
+      OFF: {state: OFF}
     default: OFF
     observed: relay
     policies:
@@ -243,11 +246,17 @@ const zoneConfig = `inputs:
 outputs:
   sun_lamp:
     topic: t/sun/set
+    states:
+      ON: {state: ON}
+      OFF: {state: OFF}
     default: OFF
     policies:
       - {name: dark, when: 'sun_below_horizon()', state: ON}
   clock_lamp:
     topic: t/clock/set
+    states:
+      ON: {state: ON}
+      OFF: {state: OFF}
     default: OFF
     policies:
       - {name: late, when: 'time_between("23:00", "06:00")', state: ON}
@@ -290,6 +299,9 @@ derived:
 outputs:
   lamp:
     topic: t/lamp/set
+    states:
+      ON: {state: ON}
+      OFF: {state: OFF}
     default: OFF
     policies:
       - {name: bad, when: temp + 1 > 3, state: ON}
@@ -341,6 +353,9 @@ latches:
 outputs:
   lamp:
     topic: t/lamp/set
+    states:
+      ON: {state: ON}
+      OFF: {state: OFF}
     default: OFF
     policies:
       - {name: lit, when: 'level in ["low", "high"]', state: ON}
@@ -636,14 +651,19 @@ latches:
 outputs:
   lamp:
     topic: t/lamp/set
+    states:
+      ON: {state: ON}
+      OFF: {state: OFF}
     default: OFF
-    min_on: 5m
-    min_off: 10m
+    min_duration: {ON: 5m, OFF: 10m}
     observed: relay
     policies:
       - {name: wanted, when: want, state: ON}
   plain:
     topic: t/plain/set
+    states:
+      ON: {state: ON}
+      OFF: {state: OFF}
     default: OFF
     policies:
       - {name: wanted, when: want, state: ON}
@@ -651,7 +671,7 @@ outputs:
 
 var h0 = time.Date(2026, 11, 2, 15, 0, 0, 0, zone)
 
-func TestHoldMinOn(t *testing.T) {
+func TestHoldMinDuration(t *testing.T) {
 	c := loadCfg(t, holdConfig, nil)
 	s, _ := engine.Restore(c, engine.Snapshot{Outputs: map[string]engine.Entry{
 		"lamp": {Value: "ON", ChangedAt: h0}, "plain": {Value: "ON", ChangedAt: h0}}})
@@ -683,13 +703,13 @@ func TestHoldMinOn(t *testing.T) {
 	if e := engine.Export(s).Outputs["lamp"]; e.Value != "OFF" || !e.ChangedAt.Equal(h0.Add(5*time.Minute)) {
 		t.Errorf("entry %+v", e)
 	}
-	// Now OFF with min_off 10m: a request to turn ON is held until 15:15.
+	// Now OFF with 10m as the duration of OFF: a request to turn ON is held until 15:15.
 	_, res = engine.Step(c, s, h0.Add(6*time.Minute), msg("t/w", `{"on":true}`))
 	if res.Desired["lamp"] != "OFF" || !res.Deadline.Equal(h0.Add(15*time.Minute)) {
 		t.Errorf("hold off: %v %v", res.Desired, res.Deadline)
 	}
 	got = engine.FormatTrace(res.Traces[0])
-	if !strings.Contains(got, "<- decides  held until 2026-11-02T15:15:00+01:00") {
+	if !strings.Contains(got, "<- decides ON, held until 2026-11-02T15:15:00+01:00") {
 		t.Errorf("trace:\n%s", got)
 	}
 }
@@ -765,6 +785,9 @@ func TestDeadlineFromTimeFunctionsInPolicies(t *testing.T) {
 outputs:
   lamp:
     topic: t/l/set
+    states:
+      ON: {state: ON}
+      OFF: {state: OFF}
     default: OFF
     policies:
       - {name: recent, when: 'since(pir, true) < duration("3m")', state: ON}
@@ -791,6 +814,9 @@ derived:
 outputs:
   lamp:
     topic: t/lamp/set
+    states:
+      ON: {state: ON}
+      OFF: {state: OFF}
     default: OFF
 `
 
@@ -813,10 +839,181 @@ func TestNonFiniteDerivedIsNotExported(t *testing.T) {
 derived:
   ratio: a / 0
 outputs:
-  lamp: {topic: t/lamp/set, default: OFF}
+  lamp: {topic: t/lamp/set, states: {ON: {state: ON}, OFF: {state: OFF}}, default: OFF}
 `, nil)
 	s, _ := engine.Step(c, fresh(t, c), t0, msg("t/a", `{"v":3}`))
 	if v, ok := engine.Export(s).Derived["ratio"]; ok {
 		t.Errorf("non-finite derived exported: %v", v)
+	}
+}
+
+const durationConfig = `inputs:
+  want: {topic: t/w, field: mode, type: string, values: [heating, low, high, off]}
+  report: {topic: t/r, field: mode, type: string}
+outputs:
+  boiler:
+    topic: t/boiler/set
+    observed: report
+    states:
+      idle: {mode: idle}
+      heating: {mode: heating}
+      low: {mode: low}
+      high: {mode: high}
+    default: idle
+    min_duration: {idle: 15m, low: 10m}
+    policies:
+      - {name: heat, when: want == "heating", state: heating}
+      - {name: low, when: want == "low", state: low}
+      - {name: high, when: want == "high", state: high}
+`
+
+// restoreBoiler returns the state of durationConfig with boiler commanded the
+// given state at h0.
+func restoreBoiler(t *testing.T, c *engine.Compiled, state string) engine.State {
+	t.Helper()
+	s, warns := engine.Restore(c, engine.Snapshot{Outputs: map[string]engine.Entry{"boiler": {Value: state, ChangedAt: h0}}})
+	if len(warns) != 0 {
+		t.Fatal(warns)
+	}
+	return s
+}
+
+func want(mode string) engine.Message { return msg("t/w", `{"mode":"`+mode+`"}`) }
+
+// published returns the states published by res, joined by spaces.
+func published(res engine.Result) string {
+	var states []string
+	for _, p := range res.Publications {
+		states = append(states, p.State)
+	}
+	return strings.Join(states, " ")
+}
+
+func TestMinDurationHoldAndRelease(t *testing.T) {
+	c := loadCfg(t, durationConfig, nil)
+	end := h0.Add(15 * time.Minute)
+	s, res := engine.Step(c, restoreBoiler(t, c, "idle"), h0.Add(5*time.Minute), want("heating"))
+	if res.Desired["boiler"] != "idle" || published(res) != "" || !res.Deadline.Equal(end) {
+		t.Errorf("held: desired %v, published %q, deadline %v", res.Desired, published(res), res.Deadline)
+	}
+	early, res := engine.Step(c, s, end.Add(-time.Nanosecond), engine.Deadline{})
+	if published(res) != "" || !res.Deadline.Equal(end) {
+		t.Errorf("before the end: published %q, deadline %v", published(res), res.Deadline)
+	}
+	_, res = engine.Step(c, early, end, engine.Deadline{})
+	if published(res) != "heating" || !res.Deadline.IsZero() {
+		t.Errorf("released: published %q, deadline %v", published(res), res.Deadline)
+	}
+
+	// The request ended meanwhile: nothing is published.
+	s, _ = engine.Step(c, s, h0.Add(10*time.Minute), want("off"))
+	_, res = engine.Step(c, s, end, engine.Deadline{})
+	if res.Desired["boiler"] != "idle" || published(res) != "" || !res.Traces[0].HeldUntil.IsZero() {
+		t.Errorf("request gone: desired %v, published %q, trace %+v", res.Desired, published(res), res.Traces[0])
+	}
+}
+
+// The state requested at the end of the hold applies, after the same hold.
+func TestMinDurationRequestChanged(t *testing.T) {
+	c := loadCfg(t, durationConfig, nil)
+	end := h0.Add(10 * time.Minute)
+	s := restoreBoiler(t, c, "low")
+	var res engine.Result
+	for i, mode := range []string{"high", "off"} {
+		s, res = engine.Step(c, s, h0.Add(time.Duration(i+1)*time.Minute), want(mode))
+		if res.Desired["boiler"] != "low" || published(res) != "" || !res.Deadline.Equal(end) {
+			t.Errorf("%s: desired %v, published %q, deadline %v", mode, res.Desired, published(res), res.Deadline)
+		}
+	}
+	_, res = engine.Step(c, s, end, engine.Deadline{})
+	if published(res) != "idle" {
+		t.Errorf("released: published %q, want idle", published(res))
+	}
+}
+
+func TestMinDurationStateWithoutOne(t *testing.T) {
+	c := loadCfg(t, durationConfig, nil)
+	for _, state := range []string{"heating", "high"} {
+		_, res := engine.Step(c, restoreBoiler(t, c, state), h0, want("low"))
+		if published(res) != "low" || !res.Traces[0].HeldUntil.IsZero() {
+			t.Errorf("%s: published %q, trace %+v", state, published(res), res.Traces[0])
+		}
+	}
+}
+
+// The duration counts from the last change, across a restart.
+func TestMinDurationAfterRestart(t *testing.T) {
+	c := loadCfg(t, durationConfig, nil)
+	before, _ := engine.Step(c, restoreBoiler(t, c, "idle"), h0.Add(5*time.Minute), want("off"))
+	restarted, warns := engine.Restore(c, engine.Export(before))
+	if len(warns) != 0 {
+		t.Fatal(warns)
+	}
+	at := h0.Add(8 * time.Minute)
+	_, res := engine.Step(c, restarted, at, want("heating"))
+	if res.Desired["boiler"] != "idle" || res.Deadline.Sub(at) != 7*time.Minute {
+		t.Errorf("desired %v, %v left, want 7m", res.Desired, res.Deadline.Sub(at))
+	}
+}
+
+// A held decision names the requested state among more than two, whether a
+// policy or default decides.
+func TestMinDurationTrace(t *testing.T) {
+	c := loadCfg(t, durationConfig, nil)
+	s := restoreBoiler(t, c, "low")
+
+	_, res := engine.Step(c, s, h0, want("high"))
+	got := engine.FormatTrace(res.Traces[0])
+	wantTrace := `boiler = low (current: low)
+  [1] heat  want == "heating"   -> FALSE
+  [2] low   want == "low"       -> FALSE
+  [3] high  want == "high"      -> TRUE   <- decides high, held until 2026-11-02T15:10:00+01:00`
+	if got != wantTrace {
+		t.Errorf("policy:\n%s\nwant:\n%s", got, wantTrace)
+	}
+
+	_, res = engine.Step(c, s, h0, want("off"))
+	got = engine.FormatTrace(res.Traces[0])
+	wantTrace = `boiler = low (current: low)
+  [1] heat  want == "heating"   -> FALSE
+  [2] low   want == "low"       -> FALSE
+  [3] high  want == "high"      -> FALSE
+  default -> idle  held until 2026-11-02T15:10:00+01:00`
+	if got != wantTrace {
+		t.Errorf("default:\n%s\nwant:\n%s", got, wantTrace)
+	}
+
+	// Not held: the format is unchanged.
+	_, res = engine.Step(c, s, h0.Add(10*time.Minute), want("high"))
+	if got := engine.FormatTrace(res.Traces[0]); !strings.HasSuffix(got, "-> TRUE   <- decides") {
+		t.Errorf("released:\n%s", got)
+	}
+}
+
+// After a restart, neither the Reconnect Step nor an observed report waits for
+// the hold, and neither moves changed_at.
+func TestMinDurationReconnectAndObserved(t *testing.T) {
+	c := loadCfg(t, durationConfig, nil)
+	at := h0.Add(8 * time.Minute)
+	check := func(step string, s engine.State, res engine.Result, want string) {
+		t.Helper()
+		if published(res) != want {
+			t.Errorf("%s: published %q, want %q", step, published(res), want)
+		}
+		if want != "" && len(res.Publications) == 1 && string(res.Publications[0].Payload) != `{"mode":"idle"}` {
+			t.Errorf("%s: payload %s", step, res.Publications[0].Payload)
+		}
+		if e := engine.Export(s).Outputs["boiler"]; e.Value != "idle" || !e.ChangedAt.Equal(h0) {
+			t.Errorf("%s: entry %+v", step, e)
+		}
+	}
+	s, res := engine.Step(c, restoreBoiler(t, c, "idle"), at, engine.Reconnect{})
+	check("reconnect", s, res, "idle")
+	s, res = engine.Step(c, s, at, want("heating"))
+	check("request", s, res, "")
+	s, res = engine.Step(c, s, at, msg("t/r", `{"mode":"heating"}`))
+	check("observed", s, res, "idle")
+	if res.Deadline.Sub(at) != 7*time.Minute {
+		t.Errorf("%v left, want 7m", res.Deadline.Sub(at))
 	}
 }

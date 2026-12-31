@@ -1,31 +1,44 @@
 # Events2mqtt
 
-A headless rule engine for MQTT. It reads device messages (typically from Zigbee2MQTT), computes the desired state of every actuator from the current inputs and the time of day, and publishes a command only when that state changes. Rules are written in YAML; every operation is available from the CLI.
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow)](LICENSE)
+
+A headless rule engine for MQTT. It reads device messages (typically from Zigbee2MQTT), computes the desired state of every actuator from the current inputs and the time of day, and publishes a command only when that state changes. A state has a name and the JSON object to send, both chosen in the rules. It can also copy or compute a number, such as a room temperature, and send it to a device. Rules are written in YAML; every operation is available from the CLI.
 
 The documentation is in [docs](docs):
 
 - To write rules and run the service:
-  - [configuration.md](docs/functional/configuration.md): the rule model (inputs, derived states, latches, outputs), `conf.d/`, errors, time deadlines.
+  - [configuration.md](docs/functional/configuration.md): the rule model (inputs, derived states, latches, state and value outputs), `conf.d/`, errors, time deadlines.
   - [expressions.md](docs/functional/expressions.md): the expression language and its functions.
   - [commands.md](docs/functional/commands.md): the details of each command, reconnection, the state file, dry run and exit codes.
   - [settings.md](docs/functional/settings.md): the environment variables and the time zone.
   - [known-behaviors.md](docs/functional/known-behaviors.md): behaviors that follow from the model and are worth knowing.
   - [example.yml](docs/functional/example.yml): a complete reference configuration.
+  - [external-temperature.yml](docs/functional/external-temperature.yml): value outputs, to regulate thermostatic valves on a remote thermometer.
+  - [sensor-fallback.yml](docs/functional/sensor-fallback.yml): named states, to switch a valve back to its internal sensor when the thermometer goes silent.
 - To work on the project:
   - [setup.md](docs/dev/setup.md): the Git hooks, the development containers and the GitHub App.
+  - [ticket-workflow.md](docs/dev/ticket-workflow.md): how a ticket goes from the discussion to the pull request.
   - [git-workflow.md](docs/dev/git-workflow.md): which branch to start from, and where to merge it.
   - [testing.md](docs/dev/testing.md): how to run the tests.
   - [releases.md](docs/dev/releases.md): how a release is published.
   - [preliminary_study.md](docs/dev/preliminary_study.md): the design study.
 
+## Upgrading from v1
+
+Version 2.0.0 changes the syntax of the state outputs: a v1 configuration is refused until each of them declares its `states`. See [Converting a v1 configuration](docs/functional/configuration.md#converting-a-v1-configuration).
+
 ## Installation
 
 Each release publishes statically linked binaries for `linux_amd64`, `linux_arm64`, `linux_armv7` and `darwin_arm64`, as `events2mqtt_<version>_<platform>.tar.gz` archives with a `checksums.txt` file, on the [releases page](https://github.com/hagnerk/events2mqtt/releases). There is no Docker image, and `go install` is not supported.
 
+Only the latest minor version receives fixes: see the [security policy](https://github.com/hagnerk/events2mqtt/blob/master/SECURITY.md) for the supported versions and for how to report a vulnerability.
+
+Each archive holds the `events2mqtt` binary, `README.md`, `LICENSE` and `THIRD_PARTY_LICENSES`, the licenses of the code linked into the binary.
+
 Download the archive for your platform and its checksums, verify and install it. For example on an Alpine LXC container on an x86-64 Proxmox host (use `linux_arm64` or `linux_armv7` for ARM boards):
 
 ```sh
-version=v1.0.0   # the release you want
+version=v2.0.0   # the release you want
 platform=linux_amd64
 base=https://github.com/hagnerk/events2mqtt/releases/download/$version
 wget "$base/events2mqtt_${version}_${platform}.tar.gz" "$base/checksums.txt"
@@ -56,3 +69,9 @@ events2mqtt <command> [argument]
 `events2mqtt` alone only prints help; it never starts the service.
 
 The commands are configured with `EVENTS2MQTT_*` environment variables, listed in [settings.md](docs/functional/settings.md). Each command is described in [commands.md](docs/functional/commands.md).
+
+## License
+
+From version 2.0.0 on, Events2mqtt is released under the [MIT License](LICENSE).
+
+The licenses of its dependencies are in the `THIRD_PARTY_LICENSES` file of each release archive. The [BMAD](https://github.com/bmad-code-org/BMAD-METHOD) files in `_bmad` and `.claude/skills/bmad-*` are under [their own MIT License](_bmad/LICENSE).

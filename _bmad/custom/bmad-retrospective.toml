@@ -1,0 +1,9 @@
+# Team overrides for bmad-retrospective (Events2mqtt).
+# GitHub is the source of truth for epics and stories (issue #7).
+
+[workflow]
+
+persistent_facts = [
+  "file:{project-root}/docs/dev/ticket-workflow.md",
+  "The evidence of an epic is on GitHub: its milestone, the issues with their comments, and the pull requests with their reviews. Action items become GitHub issues, after the user approves them, instead of entries of sprint-status.yaml.",
+]

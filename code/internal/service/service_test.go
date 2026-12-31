@@ -46,14 +46,20 @@ latches:
 outputs:
   boiler:
     topic: t/boiler/set
+    states:
+      ON: {state: ON}
+      OFF: {state: OFF}
     default: OFF
-    min_on: 5m
+    min_duration: {ON: 5m}
     policies:
       - name: demand
         when: valve == "heat"
         state: ON
   light:
     topic: t/light/set
+    states:
+      ON: {state: ON}
+      OFF: {state: OFF}
     default: OFF
     policies:
       - name: switch
@@ -204,6 +210,8 @@ type options struct {
 	saveAtStart bool
 	connectErr  error
 	manual      bool
+	// compiled replaces the rules of rulesYAML.
+	compiled *engine.Compiled
 }
 
 func compile(t *testing.T) *engine.Compiled {
@@ -221,7 +229,10 @@ func compile(t *testing.T) *engine.Compiled {
 
 func run(t *testing.T, o options) *harness {
 	t.Helper()
-	compiled := compile(t)
+	compiled := o.compiled
+	if compiled == nil {
+		compiled = compile(t)
+	}
 	state, warns := engine.Restore(compiled, engine.Snapshot{})
 	if len(warns) != 0 {
 		t.Fatal(warns)
@@ -342,7 +353,7 @@ func TestDeadlineReleasesAHold(t *testing.T) {
 	h.expect(boilerOff, lightOff)
 	h.client.deliver("t/valve", `{"state":"heat"}`, false)
 	h.expect(boilerOn)
-	h.client.deliver("t/valve", `{"state":"idle"}`, false) // held for min_on
+	h.client.deliver("t/valve", `{"state":"idle"}`, false) // held by the duration of ON
 	want := start.Add(5 * time.Minute)
 	waitFor(t, "the hold deadline", func() bool {
 		at, ok := h.clock.NextDeadline()
@@ -842,4 +853,94 @@ func TestStaleOnConnectingIsIgnored(t *testing.T) {
 	hd.OnConnected(2)
 	h.client.deliverGen(2, "t/switch", `{"action":"single"}`, false)
 	h.expect(boilerOff, lightOff, boilerOn, lightOn)
+}
+
+// A refresh is sent at its deadline and writes nothing.
+func TestRefreshSendsAgainWithoutSaving(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "rules.yaml")
+	cfg := `inputs:
+  temp: {topic: t/temp, field: temperature, type: number}
+outputs:
+  valve: {topic: t/valve/set, value: temp, field: external_temperature_input, refresh: 30m}
+`
+	if err := os.WriteFile(path, []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, err := rules.Load(path, time.UTC, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := run(t, options{compiled: c})
+	waitFor(t, "Connect", func() bool { return h.client.h().OnMessage != nil })
+	h.client.deliver("t/temp", `{"temperature":22.4}`, false)
+	want := pub{"t/valve/set", `{"external_temperature_input":22.4}`}
+	h.expect(want)
+	h.nextDone()(nil)
+	h.waitDeadline(30 * time.Minute)
+	saves := h.store.count()
+
+	h.clock.Advance(30 * time.Minute)
+	h.expect(want)
+	h.waitDeadline(time.Hour)
+	if got := h.store.count(); got != saves {
+		t.Errorf("a refresh saved the state: %d saves, want %d", got, saves)
+	}
+	if err := h.stop(); err != nil {
+		t.Fatal(err)
+	}
+	logs := h.logs.String()
+	if !strings.Contains(logs, "reason=refresh") {
+		t.Errorf("logs:\n%s", logs)
+	}
+	// The change log, once: a refresh is not a change.
+	changes := changeLines(logs)
+	if len(changes) != 1 || !strings.Contains(changes[0], "output=valve state=22.4") ||
+		!strings.Contains(changes[0], `22.4 (current: none)\n  value: temp`) {
+		t.Errorf("change lines = %q", changes)
+	}
+}
+
+// A retry sends the payload of the named state again.
+func TestRetryOfANamedState(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "rules.yaml")
+	if err := os.WriteFile(path, []byte(`
+inputs:
+  mode: {topic: t/mode, field: mode, type: string}
+outputs:
+  lamp:
+    topic: t/lamp/set
+    default: dim
+    states:
+      dim: {state: ON, brightness: 20}
+      high: {state: ON, brightness: 254}
+      dark: {state: OFF}
+    policies:
+      - {name: bright, when: mode == "read", state: high}
+      - {name: night, when: mode == "sleep", state: dark}
+`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c, err := rules.Load(path, time.UTC, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := run(t, options{compiled: c})
+	h.expect(pub{"t/lamp/set", `{"brightness":20,"state":"ON"}`})
+	h.nextDone()(nil)
+	h.client.deliver("t/mode", `{"mode":"read"}`, false)
+	high := pub{"t/lamp/set", `{"brightness":254,"state":"ON"}`}
+	h.expect(high)
+	h.nextDone()(errors.New("timeout"))
+	h.waitDeadline(2 * time.Second)
+	h.clock.Advance(2 * time.Second)
+	h.expect(high)
+	h.nextDone()(nil)
+	if err := h.stop(); err != nil {
+		t.Fatal(err)
+	}
+	changes := changeLines(h.logs.String())
+	if len(changes) != 2 || !strings.Contains(changes[0], "output=lamp state=dim") ||
+		!strings.Contains(changes[1], "output=lamp state=high") || !strings.Contains(changes[1], "lamp = high (current: dim)") {
+		t.Errorf("change lines = %q", changes)
+	}
 }

@@ -1,0 +1,35 @@
+# Named states: a Sonoff TRVZB thermostatic valve regulates on a remote
+# thermometer while Zigbee2MQTT sees it online, and goes back to its internal
+# sensor otherwise. The temperature itself is sent by a value output, see
+# external-temperature.yml.
+#
+# Zigbee2MQTT must publish the availability of its devices, which is disabled by
+# default (see configuration.md, "Silent sensors").
+inputs:
+  thermo_availability:
+    topic: zigbee2mqtt/thermometer_bathroom/availability
+    field: state
+    type: string
+    values: [online, offline]
+
+  # The sensor the valve says it uses. remote_source_offline, which the valve
+  # can report by itself, is left out on purpose: the report is then ignored
+  # with a warning instead of sending the command again.
+  trv_sensor_state:
+    topic: zigbee2mqtt/trv_bathroom
+    field: temperature_sensor_select
+    type: string
+    values: [local_temperature, remote_temperature]
+
+outputs:
+  trv_sensor:
+    topic: zigbee2mqtt/trv_bathroom/set
+    default: local                  # also until the availability is known
+    observed: trv_sensor_state      # optional: a differing report re-sends the command
+    states:
+      local: {temperature_sensor_select: local_temperature}
+      remote: {temperature_sensor_select: remote_temperature}
+    policies:
+      - name: thermometer-online
+        when: thermo_availability == "online"
+        state: remote
