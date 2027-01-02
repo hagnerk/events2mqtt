@@ -60,15 +60,18 @@ Vulnerability #1: GO-2026-0004
 `
 
 // fakeGo stands for the go command. Under +auto, its version is the one of the
-// toolchain line of ./go.mod. The govulncheck that it installs prints the
-// report of its platform, or else the common one, and exits with the status
-// written next to it.
+// toolchain line of ./go.mod. Under local, it is the one of the command itself:
+// FAKE_LOCAL, or 1.26.0, for the go of the PATH, and the selected version for the
+// go of GOROOT. The govulncheck that it installs refuses, as the real one, a go
+// command of another version than the selected one. It prints the report of its
+// platform, or else the common one, and exits with the status written next to it.
 const fakeGo = `#!/bin/sh
 case "$1 $2" in
 'env GOVERSION')
 	[ -z "$FAKE_GOVERSION" ] || { echo "$FAKE_GOVERSION"; exit 0; }
 	version=$GOTOOLCHAIN
 	case $version in
+	local) version=${FAKE_LOCAL:-go1.26.0} ;;
 	*+auto)
 		version=${version%+auto}
 		line=$(sed -n 's/^toolchain //p' go.mod 2>/dev/null)
@@ -76,6 +79,14 @@ case "$1 $2" in
 		;;
 	esac
 	echo "$version"
+	;;
+'env GOROOT')
+	[ -z "$FAKE_GOROOT" ] || { echo "$FAKE_GOROOT"; exit 0; }
+	goroot=$FAKE/goroot/$GOTOOLCHAIN
+	mkdir -p "$goroot/bin"
+	printf '#!/bin/sh\nFAKE_LOCAL=%s exec "%s" "$@"\n' "$GOTOOLCHAIN" "$0" >"$goroot/bin/go"
+	chmod +x "$goroot/bin/go"
+	echo "$goroot"
 	;;
 install*)
 	[ -z "$GOOS$GOARCH" ] || { echo 'cross install' >&2; exit 1; }
@@ -85,6 +96,8 @@ install*)
 platform=$GOOS-$GOARCH$GOARM
 echo "$platform $CGO_ENABLED $GOTOOLCHAIN $*" >>"$FAKE/calls"
 pwd -P >>"$FAKE/dirs"
+local=$(GOTOOLCHAIN=local go env GOVERSION)
+[ "$local" = "$GOTOOLCHAIN" ] || { echo "$GOTOOLCHAIN is checked as $local"; exit 1; }
 [ -f "$FAKE/$platform" ] || platform=common
 cat "$FAKE/$platform"
 exit "$(cat "$FAKE/$platform.status")"
@@ -148,7 +161,7 @@ func scan(t *testing.T, reports map[string]report, env ...string) (stdout, stder
 	}
 	env = append([]string{
 		"PATH=" + fake + string(os.PathListSeparator) + os.Getenv("PATH"),
-		"FAKE=" + fake, "FAKE_GOVERSION=", "GO_VERSION=", "GOOS=", "GOARCH=", "GOARM=",
+		"FAKE=" + fake, "FAKE_GOVERSION=", "FAKE_GOROOT=", "FAKE_LOCAL=", "GO_VERSION=", "GOOS=", "GOARCH=", "GOARM=",
 	}, env...)
 	stdout, stderr, err := run(t, filepath.Join(root, "code", "build", scanScript), env...)
 	data, _ := os.ReadFile(filepath.Join(fake, "calls"))
@@ -222,6 +235,17 @@ func TestScanGoVersionFromEnvironment(t *testing.T) {
 	}
 }
 
+func TestScanGoCommandOfThePath(t *testing.T) {
+	for _, local := range []string{"go1.26.0", "go1.27.2", "go1.28.0"} {
+		t.Run(local, func(t *testing.T) {
+			_, stderr, calls, status := scan(t, map[string]report{"common": {"", "0"}}, "FAKE_LOCAL="+local)
+			if status != 0 || strings.Count(calls, " go1.27.2 ") != 4 {
+				t.Errorf("status = %d, calls = %s, stderr = %s", status, calls, stderr)
+			}
+		})
+	}
+}
+
 func TestScanVulnerable(t *testing.T) {
 	stdout, stderr, _, status := scan(t, map[string]report{
 		"common":     {vulnerableReport, "3"},
@@ -276,6 +300,12 @@ func TestScanFailures(t *testing.T) {
 			reports: map[string]report{"common": clean},
 			env:     []string{"FAKE_GOVERSION=go1.28.0"},
 			stderr:  "not with go1.27.2",
+		},
+		{
+			name:    "no go command in the directory of the selected version",
+			reports: map[string]report{"common": clean},
+			env:     []string{"FAKE_GOROOT=/nonexistent"},
+			stderr:  "the go command of the PATH is go1.26.0, not go1.27.2",
 		},
 	}
 	for _, test := range tests {
