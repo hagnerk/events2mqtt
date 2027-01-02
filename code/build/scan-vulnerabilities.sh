@@ -80,6 +80,14 @@ cd "$module"
 used=$(go env GOVERSION) || fail "cannot run Go $version"
 [ "$used" = "go$version" ] || fail "the module is built with $used, not with go$version"
 
+# GOTOOLCHAIN is not enough: to know the version of Go, govulncheck runs go with
+# GO111MODULE=off, which ignores it. The go command of the PATH has to be the
+# selected one, or the standard library is checked with the rules of another.
+goroot=$(go env GOROOT) || fail "cannot find the directory of Go $version"
+export PATH="$goroot/bin:$PATH"
+used=$(GOTOOLCHAIN=local go env GOVERSION) || fail "cannot run Go $version from $goroot"
+[ "$used" = "go$version" ] || fail "the go command of the PATH is $used, not go$version"
+
 echo "scan-vulnerabilities: ${govulncheck##*/}, $used, module $module" >&2
 (
 	unset GOOS GOARCH GOARM
